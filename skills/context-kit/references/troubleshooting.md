@@ -18,6 +18,9 @@
 | `UNAUTHORIZED`, `FORBIDDEN_HOST`, `FORBIDDEN_ORIGIN` | HTTP 401/403 from `mcp --http`: send `Authorization: Bearer <token>`, and use a `Host` the server listens on or was given with `--public-host`, and no `Origin` unless given with `--allow-origin` |
 | `SESSION_NOT_FOUND`, `SESSION_LIMIT` | HTTP 404 for an ended or expired session (initialize again); 503 when `--max-sessions` are live |
 | `WORKSPACE_EXISTS` | `init`/`setup` only create new directories |
+| `TARGET_EXISTS` | `setup --from` clones only into a new or empty directory, or reuses a clone of the same source; pass another directory |
+| `NOT_A_WORKSPACE` | `setup --from` cloned or found no `package.json` and `context-kit.json`: the source is not a Context Kit workspace |
+| `CORE_INSTALL_FAILED`, `SETUP_STEP_FAILED` | `setup --from` could not install the workspace's pinned core, or one of its steps failed without a code of its own; run that step in the directory it names |
 | `TOO_LARGE` | A file or result exceeds its limit; split it |
 | `WRONG_SPEC_ROOT`, `ADAPTER_FAILED`, `ADAPTER_FORMAT` | OpenSpec resolved another root or failed; check the repository and stores |
 | `SNAPSHOT_CHANGED` | Files changed during an audit, or a map file while `maps render --write` or `maps pin` ran; rerun on a stable tree |

@@ -42,12 +42,19 @@ sources, or include linked hubs automatically. Commands work from any directory.
 
 ## Install
 
+Setting up a machine with a coding agent? Point it at [SETUP.md](SETUP.md): step by
+step, it joins your existing workspace or creates one, on macOS, Linux or Windows.
+
 Context Kit is a core plus optional addons, installed into your agents from your
 own workspace (an instance of this core, usually a private repository):
 
 ```sh
 npx -y github:fayedintoyou/context-kit setup ~/context --addons reflect,review --agent claude,codex
 ```
+
+On another machine, `setup --from <workspace-git-url>` joins that workspace instead:
+it clones it, installs the core it pins, installs it into your agents and records
+this machine's checkouts of its repositories. Running it again repairs the install.
 
 `setup` creates the workspace pinned to a core commit, runs `npm install`, and
 installs it into Claude Code and Codex: the enabled addons' skills are installed
