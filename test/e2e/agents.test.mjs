@@ -2,20 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, chmod, cp, lstat, mkdtemp, mkdir, writeFile, readFile, readdir, link, rename, rm, realpath, symlink, utimes } from 'node:fs/promises';
+import { access, chmod, copyFile, cp, lstat, mkdtemp, mkdir, writeFile, readFile, readdir, link, rename, rm, realpath, symlink, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { basename, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { WINDOWS, basics, environment, fakeCli, nodeInto, posixOnly, posixShell, searchPath, systemPath, windowsOnly, fileUrl, literal, shellWord, writable } from './support/platform.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
 const exists = path => lstat(path).then(() => true, () => false);
 
 // A fake agent CLI: logs every call and keeps a registry so `mcp get` reflects add/remove.
-const fake = (base, agent) => `#!${process.execPath}
-const fs = require('node:fs');
+const fake = (base, agent) => `const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(join(base, 'calls.jsonl'))}, JSON.stringify({ agent: ${JSON.stringify(agent)}, cwd: process.cwd(), args }) + '\\n');
 // The git variables it was started with, apart from the calls.
@@ -33,8 +33,7 @@ fs.writeFileSync(file, JSON.stringify(servers));
 
 // A fake Gemini CLI: logs every call and, as the real one does, keeps servers in the user
 // settings file, `~/.gemini/settings.json`, which it reads with `-s user` only.
-const fakeGemini = base => `#!${process.execPath}
-const fs = require('node:fs');
+const fakeGemini = base => `const fs = require('node:fs');
 const path = require('node:path');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(join(base, 'calls.jsonl'))}, JSON.stringify({ agent: 'gemini', cwd: process.cwd(), args }) + '\\n');
@@ -64,17 +63,13 @@ const anHourLater = { CONTEXT_KIT_KEEP_PREVIOUS_MS: '0' };
 async function fixture(t, { agents = ['claude', 'codex'], addons } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-agents-')));
   // Fetched mounts are read-only on disk.
-  t.after(async () => { await exec('chmod', ['-R', 'u+w', base]).catch(() => {}); await rm(base, { recursive: true, force: true }); });
+  t.after(async () => { await writable(base).catch(() => {}); await rm(base, { recursive: true, force: true }); });
   const bin = join(base, 'bin');
   await mkdir(bin);
-  await symlink(process.execPath, join(bin, 'node'));
-  await symlink(join(dirname(process.execPath), 'npm'), join(bin, 'npm'));
-  for (const agent of agents) {
-    await writeFile(join(bin, agent), agent === 'gemini' ? fakeGemini(base) : fake(base, agent));
-    await chmod(join(bin, agent), 0o755);
-  }
-  const env = { HOME: join(base, 'home'), CLAUDE_CONFIG_DIR: join(base, 'claude'), CODEX_HOME: join(base, 'codex'), COPILOT_HOME: join(base, 'copilot'),
-    XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config'), PATH: `${bin}:/usr/bin:/bin`,
+  await nodeInto(bin);
+  for (const agent of agents) await fakeCli(bin, agent, agent === 'gemini' ? fakeGemini(base) : fake(base, agent));
+  const env = { ...basics, HOME: join(base, 'home'), CLAUDE_CONFIG_DIR: join(base, 'claude'), CODEX_HOME: join(base, 'codex'), COPILOT_HOME: join(base, 'copilot'),
+    XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config'), PATH: searchPath(bin),
     npm_config_cache: join(base, 'npm-cache'), npm_config_update_notifier: 'false' };
   await mkdir(env.HOME);
   const workspace = join(base, 'workspace');
@@ -113,7 +108,8 @@ test('install puts enabled skills and the MCP server into both agents', async t 
     ['claude', ['mcp', 'add', '-s', 'user', 'context-workspace', '--', ...server]],
     ['codex', ['mcp', 'add', 'context-workspace', '--', ...server]]]);
   const status = await agents('status');
-  assert.equal(status.json.items.length, 18);
+  // On Windows, context-kit.cmd beside the launcher.
+  assert.equal(status.json.items.length, WINDOWS ? 19 : 18);
   assert.ok(status.json.items.every(item => item.state === 'installed'), JSON.stringify(status.json.items));
 
   const again = await agents('install');
@@ -175,11 +171,27 @@ async function workspaceAddon(workspace, body = 'Write plainly.') {
   return dir;
 }
 
+// A workspace checked out as Git for Windows checks out by default (core.autocrlf=true): its text
+// files end their lines in CRLF.
+async function crlfCheckout(workspace) {
+  const git = (...args) => exec('git', args, { cwd: workspace, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+  await git('init', '-q', '-b', 'main');
+  await git('config', 'core.autocrlf', 'true');
+  await git('add', '-A');
+  await git('commit', '-qm', 'workspace');
+  for (const file of (await git('ls-files', '-z')).stdout.split('\0').filter(Boolean)) await rm(join(workspace, file));
+  await git('checkout', '--', '.');
+}
+
 // spec: agent-installation / Disable an addon and reinstall
-test('reinstalling reconciles disabled addons and changed sources', async t => {
+test('reinstalling reconciles disabled addons and changed sources, in a CRLF checkout', async t => {
   const { base, workspace, agents } = await fixture(t);
   const source = await workspaceAddon(workspace);
+  await crlfCheckout(workspace);
+  assert.match(await readFile(join(source, 'SKILL.md'), 'utf8'), /^---\r\nname: house-style\r\n/);
   assert.equal((await agents('install', '--agent', 'claude')).code, 0);
+  assert.ok((await agents('status')).json.items.every(item => item.state === 'installed'));
+  assert.ok((await agents('install', '--agent', 'claude')).json.results.filter(item => item.kind === 'skill').every(item => item.action === 'unchanged'));
   await writeFile(join(source, 'SKILL.md'), '---\nname: house-style\ndescription: How I write.\n---\n\nWrite plainly and briefly.\n');
   const stale = await agents('status');
   assert.equal(stale.json.items.find(item => item.name === 'house-style').state, 'stale');
@@ -219,7 +231,7 @@ test('install and uninstall never touch skills they did not create or that were 
   const result = await agents('install');
   const conflict = result.json.results.find(item => item.agent === 'claude' && item.name === 'reflect');
   assert.equal(conflict.action, 'conflict');
-  assert.match(conflict.reason, new RegExp(`${join(base, 'claude/skills/reflect')} exists .* --force`));
+  assert.match(conflict.reason, new RegExp(`${literal(join(base, 'claude/skills/reflect'))} exists .* --force`));
   assert.equal(await readFile(join(base, 'claude/skills/reflect/SKILL.md'), 'utf8'), 'mine');
 
   await writeFile(join(base, 'home/.agents/skills/independent-review/SKILL.md'), 'edited by hand');
@@ -233,7 +245,8 @@ test('install and uninstall never touch skills they did not create or that were 
   assert.equal(await exists(join(base, 'home/.agents/skills/reflect')), false);
   assert.ok((await calls()).some(call => call.agent === 'codex' && call.args.join(' ') === 'mcp remove context-workspace'));
   // The launcher serves every agent, so it stays while an edited skill is kept.
-  assert.deepEqual((await agents('status')).json.items.map(item => [item.agent, item.name, item.state]), [['codex', 'independent-review', 'changed'], [undefined, 'context-kit', 'installed']]);
+  assert.deepEqual((await agents('status')).json.items.map(item => [item.agent, item.name, item.state]), [['codex', 'independent-review', 'changed'], [undefined, 'context-kit', 'installed'],
+    ...(WINDOWS ? [[undefined, 'context-kit.cmd', 'installed']] : [])]);
 });
 
 // spec: agent-installation / Agent CLI missing
@@ -259,6 +272,53 @@ test('Copilot CLI and Cursor register through their config files without their e
   }
 });
 
+// spec: agent-installation / Harness CLIs as shims
+test('on Windows, claude.exe and a codex .cmd shim are found through PATHEXT and get the registration arguments exactly', windowsOnly, async t => {
+  const { base, run, calls } = await fixture(t, { agents: [] });
+  // A directory whose path cmd would split or run: a space and an ampersand.
+  const tools = join(base, 'cli & tools');
+  await mkdir(tools);
+  await fakeCli(tools, 'codex', fake(base, 'codex'));
+  // Claude Code as a native executable: a copy of node that, named claude.exe, runs the fake
+  // from a preload and exits before node would read its arguments as a script.
+  await copyFile(process.execPath, join(tools, 'claude.exe'));
+  const preload = join(base, 'claude-exe.cjs');
+  await writeFile(preload, `if (require('node:path').basename(process.execPath).toLowerCase() === 'claude.exe') {
+  process.argv = [process.argv[0], __filename, require('node:path').basename(process.argv[1]), ...process.argv.slice(2)];
+  (() => {\n${fake(base, 'claude')}\n})();
+  process.exit(0);
+}\n`);
+  const workspace = join(base, 'my & context ws');
+  assert.equal((await run(['init', workspace])).code, 0);
+  const extra = { PATH: searchPath(tools), NODE_OPTIONS: `--require ${JSON.stringify(preload)}` };
+  const installed = await run(['--root', workspace, 'agents', 'install'], extra);
+  assert.equal(installed.code, 0, JSON.stringify(installed.error));
+  const server = [process.execPath, join(kit, 'bin/mcp.mjs'), '--root', workspace, '--no-skill-prompts'];
+  assert.deepEqual((await calls()).filter(call => call.args.includes('add')).map(call => [call.agent, call.args]), [
+    ['claude', ['mcp', 'add', '-s', 'user', 'my-context-ws', '--', ...server]],
+    ['codex', ['mcp', 'add', 'my-context-ws', '--', ...server]]]);
+  const status = await run(['--root', workspace, 'agents', 'status'], extra);
+  assert.deepEqual(status.json.items.filter(item => item.kind === 'mcp').map(item => [item.agent, item.state]), [['claude', 'installed'], ['codex', 'installed']]);
+});
+
+// spec: agent-installation / No HOME
+test('on Windows, an install without HOME puts skills and launchers under the profile directory', windowsOnly, async t => {
+  const { base, env, workspace } = await fixture(t);
+  const profile = join(base, 'profile');
+  await mkdir(profile);
+  const { HOME: _, CLAUDE_CONFIG_DIR: __, ...rest } = env;
+  const hub = async args => JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', ...args], { env: { ...rest, USERPROFILE: profile }, cwd: base })).stdout);
+  const installed = await hub(['install']);
+  const paths = installed.results.filter(item => ['skill', 'launcher'].includes(item.kind)).map(item => item.path);
+  assert.ok(paths.length > 2 && paths.every(path => path.startsWith(profile + '\\')), JSON.stringify(paths));
+  for (const path of ['.claude/skills/context-kit/SKILL.md', '.agents/skills/context-kit/SKILL.md', '.local/bin/context-kit', '.local/bin/context-kit.cmd']) {
+    assert.ok(await exists(join(profile, path)), path);
+  }
+  const status = await hub(['status']);
+  assert.ok(status.items.every(item => item.state === 'installed'), JSON.stringify(status.items.filter(item => item.state !== 'installed')));
+  assert.deepEqual(await readdir(join(base, 'home')), []);
+});
+
 // spec: agent-installation / Set up a workspace
 test('setup creates a pinned instance and installs it into agents', async t => {
   const { base, run, calls } = await fixture(t);
@@ -268,7 +328,8 @@ test('setup creates a pinned instance and installs it into agents', async t => {
   assert.deepEqual(JSON.parse(await readFile(join(target, 'package.json'), 'utf8')).dependencies, { 'context-kit': `file:${kit}` });
   assert.deepEqual(JSON.parse(await readFile(join(target, 'context-kit.json'), 'utf8')).addons, ['reflect']);
   assert.deepEqual((await readdir(join(base, 'claude/skills'))).sort(), ['context-kit', 'reflect']);
-  assert.deepEqual(result.json.agents.results.map(item => `${item.kind}:${item.name}:${item.action}`), ['launcher:context-kit:installed', 'skill:context-kit:installed', 'skill:reflect:installed', 'mcp:my-context:installed',
+  assert.deepEqual(result.json.agents.results.map(item => `${item.kind}:${item.name}:${item.action}`), ['launcher:context-kit:installed',
+    ...(WINDOWS ? ['launcher:context-kit.cmd:installed'] : []), 'skill:context-kit:installed', 'skill:reflect:installed', 'mcp:my-context:installed',
     'guard:merge-guard:installed', 'hook:post-merge:skipped', 'hook:post-rewrite:skipped']);
   const add = (await calls()).find(call => call.args.includes('add') && call.args.includes('my-context'));
   assert.ok(add.args.includes(join(target, 'node_modules/context-kit/bin/mcp.mjs')) || add.args.includes(join(kit, 'bin/mcp.mjs')));
@@ -375,6 +436,8 @@ test('repos sync before any install renders the skill and says to install', asyn
 async function gitWorkspace(base, workspace) {
   const git = (cwd, ...args) => promisify(execFile)('git', args, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
   await git(workspace, 'init', '-q', '-b', 'main');
+  // As Git for Windows checks out by default: what a pull brings ends its lines in CRLF.
+  await git(workspace, 'config', 'core.autocrlf', 'true');
   await git(workspace, 'add', '-A');
   await git(workspace, 'commit', '-qm', 'workspace');
   const remote = join(base, 'remote.git');
@@ -401,6 +464,7 @@ test('a pull that brings a new repository rebuilds the installed my-repos skill'
   await git(other, 'commit', '-qm', 'garden');
   await git(other, 'push', '-q');
   await git(workspace, 'pull', '-q', '--no-rebase');
+  assert.match(await readFile(join(workspace, 'hubs/personal/garden.md'), 'utf8'), /^---\r\ntype: Repository\r\n/);
   for (const agent of ['claude', 'codex']) assert.match(await readFile(join(skillsOf(base, agent), 'my-repos/SKILL.md'), 'utf8'), /the garden/, agent);
   const status = await agents('status');
   assert.ok(status.json.items.every(item => item.state === 'installed'), JSON.stringify(status.json.items));
@@ -682,7 +746,8 @@ test('a foreign or edited shared copy keeps that legacy Codex copy, and the rest
 // spec: agent-installation / Destination blocked
 test('an unwritable or symlinked shared directory keeps every legacy Codex copy and its record', async t => {
   for (const blocked of ['unwritable', 'symlinked']) {
-    if (blocked === 'unwritable' && process.getuid?.() === 0) continue;
+    // Permissions don't bind root, and on Windows a directory's mode doesn't stop writes.
+    if (blocked === 'unwritable' && (process.getuid?.() === 0 || WINDOWS)) continue;
     const machine = await fixture(t);
     const { base, env, workspace, agents } = machine;
     const legacy = await legacyCodexInstall(machine, join(base, 'codex'));
@@ -736,7 +801,7 @@ test('legacy Codex copies are moved from the recorded directory, not today\'s $C
 });
 
 // spec: agent-installation / Upgrade an existing Codex install
-test('a hook that cannot be written still leaves the move recorded, so the next install is clean', async t => {
+test('a hook that cannot be written still leaves the move recorded, so the next install is clean', posixOnly('a directory mode does not stop writes'), async t => {
   if (process.getuid?.() === 0) return t.skip('permissions do not bind root');
   const machine = await fixture(t);
   const { base, env, workspace, agents } = machine;
@@ -815,7 +880,7 @@ test('records are replaced by rename, never rewritten in place', async t => {
 });
 
 // spec: agent-installation / Existing hooks are kept
-test('a hook that cannot be read is reported and never replaced', async t => {
+test('a hook that cannot be read is reported and never replaced', posixOnly('a file mode does not stop reads'), async t => {
   if (process.getuid?.() === 0) return t.skip('permissions do not bind root');
   const { base, workspace, agents } = await fixture(t);
   await gitWorkspace(base, workspace);
@@ -840,6 +905,11 @@ test('an invalid server name fails before anything is written', async t => {
   assert.equal(await exists(join(workspace, '.state/agents.json')), false);
 });
 
+// A kill as a power cut is one: no cleanup. Windows has no signals, so there the process ends
+// at once with status 137, which killedBy reads as SIGKILL.
+const die = "(process.platform === 'win32' ? process.reallyExit(137) : process.kill(process.pid, 'SIGKILL'))";
+const killedBy = error => error.signal ?? (WINDOWS && error.code === 137 ? 'SIGKILL' : error.code);
+
 // Runs the CLI with a preload that SIGKILLs it at the first skill swap into a directory under
 // `inside`, just before or just after the rename: before its records are saved, as a power cut
 // would. The workspace defaults to the fixture's.
@@ -850,16 +920,16 @@ import { syncBuiltinESMExports } from 'node:module';
 import { basename } from 'node:path';
 const rename = fs.rename;
 fs.rename = async (from, to) => {
-  const swap = String(to).includes(process.env.KILL_INSIDE) && !basename(String(to)).startsWith('.');
-  if (swap && process.env.KILL_WHEN === 'before') process.kill(process.pid, 'SIGKILL');
+  const swap = String(to).replaceAll('\\\\', '/').includes(process.env.KILL_INSIDE) && !basename(String(to)).startsWith('.');
+  if (swap && process.env.KILL_WHEN === 'before') ${die};
   const result = await rename(from, to);
-  if (swap && process.env.KILL_WHEN === 'after') process.kill(process.pid, 'SIGKILL');
+  if (swap && process.env.KILL_WHEN === 'after') ${die};
   return result;
 };
 syncBuiltinESMExports();
 `);
-  return promisify(execFile)(process.execPath, ['--import', preload, join(kit, 'bin/hub.mjs'), '--root', root, ...args], { env: { ...machine.env, KILL_INSIDE: inside, KILL_WHEN: when } })
-    .then(() => 'finished', error => error.signal);
+  return promisify(execFile)(process.execPath, ['--import', fileUrl(preload), join(kit, 'bin/hub.mjs'), '--root', root, ...args], { env: { ...machine.env, KILL_INSIDE: inside, KILL_WHEN: when } })
+    .then(() => 'finished', killedBy);
 }
 const killedAfterFirstSwap = (machine, args) => killedAtFirstSwap(machine, args);
 
@@ -888,7 +958,7 @@ test('an identical copy Context Kit never placed is not claimed, and survives in
   const { env, agents } = await fixture(t);
   const shared = join(env.HOME, '.agents/skills');
   await mkdir(shared, { recursive: true });
-  await promisify(execFile)('cp', ['-R', join(kit, 'skills/independent-review'), join(shared, 'independent-review')]);
+  await cp(join(kit, 'skills/independent-review'), join(shared, 'independent-review'), { recursive: true });
   const installed = await agents('install', '--agent', 'codex');
   const mine = skillResults(installed.json.results, 'independent-review')[0];
   assert.deepEqual([mine.action, mine.code], ['conflict', 'SKILL_FOREIGN']);
@@ -959,11 +1029,14 @@ test('a workspace killed before its swap does not claim the copy another workspa
   assert.deepEqual((await readdir(shared)).filter(name => !name.startsWith('.')).sort(), BUNDLED);
 });
 
-// Runs a file the way an agent's shell would, from a directory unrelated to the workspace.
+// Runs a file the way an agent's shell would, from a directory unrelated to the workspace. On
+// Windows the launcher is its context-kit.cmd, run through cmd as PowerShell and cmd run it.
 async function launch(file, args, env, cwd) {
-  try { return { code: 0, json: JSON.parse((await exec(file, args, { env, cwd })).stdout) }; }
+  const [command, rest] = WINDOWS && basename(file) === 'context-kit' ? [process.env.ComSpec, ['/d', '/c', `${file}.cmd`, ...args]] : [file, args];
+  try { return { code: 0, json: JSON.parse((await exec(command, rest, { env: environment(basics, env), cwd })).stdout) }; }
   catch (error) { return { code: error.code, error: error.stderr ? JSON.parse(error.stderr).error : error.message }; }
 }
+
 const launcherItem = items => items.find(item => item.kind === 'launcher');
 const routingBody = async path => (await readFile(join(path, 'SKILL.md'), 'utf8')).split('\n---\n').slice(1).join('\n---\n');
 
@@ -977,37 +1050,69 @@ test('the launcher runs the workspace from any directory, with or without its di
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
   const launcher = join(env.HOME, '.local/bin/context-kit');
   assert.deepEqual([launcherItem(installed.json.results).path, launcherItem(installed.json.results).action, launcherItem(installed.json.results).onPath], [launcher, 'installed', false]);
-  assert.equal((await lstat(launcher)).mode & 0o777, 0o755);
+  if (!WINDOWS) assert.equal((await lstat(launcher)).mode & 0o777, 0o755);
   // No node on this PATH: the launcher names this machine's Node itself.
-  const listed = await launch(launcher, ['repos'], { HOME: env.HOME, PATH: '/usr/bin:/bin' }, elsewhere);
+  const listed = await launch(launcher, ['repos'], { HOME: env.HOME, PATH: systemPath() }, elsewhere);
   assert.equal(listed.code, 0, JSON.stringify(listed.error));
   assert.deepEqual([listed.json.root, listed.json.repositories.map(item => item.id)], [workspace, ['personal/main/room']]);
   let status = launcherItem((await agents('status')).json.items);
   assert.deepEqual([status.state, status.onPath], ['installed', false]);
   assert.match(status.reason, /is not on PATH; add export PATH=/);
   // Off PATH, the skill names the launcher by its absolute path.
-  assert.ok((await routingBody(join(base, 'claude/skills/my-repos'))).includes(`\`${launcher} repos open <repo>\``));
+  assert.ok((await routingBody(join(base, 'claude/skills/my-repos'))).includes(`\`${shellWord(launcher)} repos open <repo>\``));
 
   // With its directory on PATH, `context-kit` alone works at a shell, but the skill keeps the
   // absolute path: agent apps started outside a shell may not have that PATH.
-  const onPath = { PATH: `${dirname(launcher)}:${env.PATH}` };
+  const onPath = { PATH: [dirname(launcher), env.PATH].join(delimiter) };
   const again = await run(['--root', workspace, 'agents', 'install'], onPath);
   assert.equal(launcherItem(again.json.results).action, 'unchanged');
   assert.equal(launcherItem(again.json.results).onPath, true);
   status = launcherItem((await run(['--root', workspace, 'agents', 'status'], onPath)).json.items);
   assert.deepEqual([status.state, status.onPath], ['installed', true]);
   const body = await routingBody(join(env.HOME, '.agents/skills/my-repos'));
-  assert.ok(body.includes(`\`${launcher} repos open <repo>\`. Both work from any directory. At a terminal,\n\`context-kit\` is the same launcher`), body);
-  const bare = await launch('/bin/sh', ['-c', 'context-kit repos'], { HOME: env.HOME, PATH: `${dirname(launcher)}:/usr/bin:/bin` }, elsewhere);
+  assert.ok(body.includes(`\`${shellWord(launcher)} repos open <repo>\`. Both work from any directory. At a terminal,\n\`context-kit\` is the same launcher`), body);
+  // At a POSIX shell (Git Bash, on Windows), by name.
+  const bare = await launch(posixShell, ['-c', 'context-kit repos'], { HOME: env.HOME, PATH: systemPath(dirname(launcher)) }, elsewhere);
   assert.deepEqual(bare.json.repositories.map(item => item.id), ['personal/main/room']);
 
   const removed = await agents('uninstall');
   assert.equal(launcherItem(removed.json.results).action, 'removed');
   assert.equal(await exists(launcher), false);
   async function run(args, extra) {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env: { ...env, ...extra }, cwd: base })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env: environment(env, extra), cwd: base })).stdout) }; }
     catch (error) { return { code: error.code, error: error.stderr }; }
   }
+});
+
+// spec: agent-installation / Run from anywhere on Windows
+test('on Windows, context-kit.cmd beside the launcher runs the workspace through cmd, and uninstall removes both', windowsOnly, async t => {
+  const { base, env, workspace, agents } = await fixture(t);
+  await repository(workspace, 'room', { title: 'the room', resource: 'https://github.com/me/room' });
+  const elsewhere = join(base, 'elsewhere');
+  await mkdir(elsewhere);
+  const installed = await agents('install');
+  assert.equal(installed.code, 0, JSON.stringify(installed.error));
+  const launcher = join(env.HOME, '.local/bin/context-kit');
+  const batch = `${launcher}.cmd`;
+  assert.deepEqual(installed.json.results.filter(item => item.kind === 'launcher').map(item => [item.name, item.path, item.action]),
+    [['context-kit', launcher, 'installed'], ['context-kit.cmd', batch, 'installed']]);
+  assert.match(await readFile(batch, 'utf8'), /^@echo off\r\n/);
+  // By name through cmd, from an unrelated directory, with no node on PATH.
+  const { stdout } = await exec(process.env.ComSpec, ['/d', '/c', 'context-kit.cmd', 'repos'],
+    { cwd: elsewhere, env: environment(basics, { HOME: env.HOME, PATH: systemPath(dirname(batch)) }) });
+  const listed = JSON.parse(stdout);
+  assert.deepEqual([listed.root, listed.repositories.map(item => item.id)], [workspace, ['personal/main/room']]);
+  const status = (await agents('status')).json.items.filter(item => item.kind === 'launcher');
+  assert.deepEqual(status.map(item => [item.name, item.state, item.onPath]), [['context-kit', 'installed', false], ['context-kit.cmd', 'installed', false]]);
+  assert.ok(status[1].reason.includes(`${dirname(batch)} is not on PATH; in PowerShell run [Environment]::SetEnvironmentVariable('Path', '${dirname(batch)};'`), status[1].reason);
+  for (const skills of [join(base, 'claude/skills'), join(env.HOME, '.agents/skills')]) {
+    const body = await routingBody(join(skills, 'my-repos'));
+    assert.ok(body.includes(`\`& '${batch}' repos open <repo>\``), body);
+  }
+  const removed = await agents('uninstall');
+  assert.deepEqual(removed.json.results.filter(item => item.kind === 'launcher').map(item => [item.name, item.action]), [['context-kit', 'removed'], ['context-kit.cmd', 'removed']]);
+  assert.equal(await exists(launcher), false);
+  assert.equal(await exists(batch), false);
 });
 
 // spec: agent-installation / Foreign launcher
@@ -1021,15 +1126,16 @@ test('install never overwrites a context-kit it did not write, nor writes throug
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
   const conflict = launcherItem(installed.json.results);
   assert.equal(conflict.action, 'conflict');
-  assert.match(conflict.reason, new RegExp(`${launcher} exists and was not written by Context Kit; remove it or pass --force`));
+  assert.match(conflict.reason, new RegExp(`${literal(launcher)} exists and was not written by Context Kit; remove it or pass --force`));
   assert.equal(await readFile(launcher, 'utf8'), '#!/bin/sh\necho mine\n');
-  assert.deepEqual(await readdir(dirname(launcher)), ['context-kit'], 'no temporary files left');
+  // On Windows the batch launcher beside it is its own file, and installed.
+  assert.deepEqual(await readdir(dirname(launcher)), WINDOWS ? ['context-kit', 'context-kit.cmd'] : ['context-kit'], 'no temporary files left');
   // The skill must not send agents to someone else's context-kit; it names the core directly.
   const body = await routingBody(join(base, 'claude/skills/my-repos'));
-  assert.ok(!body.includes(`${launcher} `) && !body.includes('`context-kit '), body);
-  assert.ok(body.includes(`${process.execPath} ${join(kit, 'bin/hub.mjs')} --root ${workspace} repos`), body);
+  assert.ok(!body.includes(`${shellWord(launcher)} `) && !body.includes('`context-kit '), body);
+  assert.ok(body.includes(`${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(workspace)} repos`), body);
   assert.doesNotMatch(body, /\bcd\s/);
-  assert.equal(launcherItem((await agents('status')).json.items), undefined);
+  assert.equal(launcherItem((await agents('status')).json.items)?.name, WINDOWS ? 'context-kit.cmd' : undefined);
   await agents('uninstall');
   assert.equal(await readFile(launcher, 'utf8'), '#!/bin/sh\necho mine\n');
 
@@ -1072,7 +1178,7 @@ test('a second workspace is refused with WORKSPACE_CONFLICT before writing, and 
 
   const forced = await run(['--root', second, 'agents', 'install', '--force']);
   assert.equal(forced.code, 0, JSON.stringify(forced.error));
-  const listed = await launch(launcher, ['repos'], { HOME: env.HOME, PATH: '/usr/bin:/bin' }, base);
+  const listed = await launch(launcher, ['repos'], { HOME: env.HOME, PATH: systemPath() }, base);
   assert.deepEqual([listed.json.root, listed.json.repositories.map(item => item.id)], [second, ['personal/main/garden']]);
   // Claude Code's copy and the shared one Codex reads.
   for (const agent of [join(base, 'claude/skills'), join(env.HOME, '.agents/skills')]) {
@@ -1095,18 +1201,19 @@ test('a moved workspace reports moved, its old launcher fails naming it, and one
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
   const launcher = join(env.HOME, '.local/bin/context-kit');
   const after = join(base, 'moved 🌊 dir');
-  await exec('mv', [before, after]);
+  await rename(before, after);
 
   const status = await run(['--root', after, 'agents', 'status']);
   assert.equal(status.code, 0, JSON.stringify(status.error));
   const state = (kind, name) => status.json.items.filter(item => item.kind === kind && item.name === name).map(item => [item.agent, item.state, item.from]);
   assert.deepEqual(state('mcp', 'context-mon-espace'), [['claude', 'moved', before], ['codex', 'moved', before]]);
   assert.deepEqual(state('launcher', 'context-kit'), [[undefined, 'moved', before]]);
+  if (WINDOWS) assert.deepEqual(state('launcher', 'context-kit.cmd'), [[undefined, 'moved', before]]);
   assert.deepEqual(state('skill', 'my-repos'), [['claude', 'moved', before], ['codex', 'moved', before]]);
 
   const elsewhere = join(base, 'elsewhere');
   await mkdir(elsewhere);
-  const stale = await launch(launcher, ['repos'], { HOME: env.HOME, PATH: '/usr/bin:/bin' }, elsewhere);
+  const stale = await launch(launcher, ['repos'], { HOME: env.HOME, PATH: systemPath() }, elsewhere);
   assert.equal(stale.code, 1);
   assert.equal(stale.error.code, 'WORKSPACE_MOVED');
   assert.ok(stale.error.message.includes(before), stale.error.message);
@@ -1115,7 +1222,7 @@ test('a moved workspace reports moved, its old launcher fails naming it, and one
   assert.equal(repaired.code, 0, JSON.stringify(repaired.error));
   assert.deepEqual(repaired.json.results.filter(item => item.action === 'removed').map(item => [item.agent, item.kind, item.name]),
     [['claude', 'mcp', 'context-mon-espace'], ['codex', 'mcp', 'context-mon-espace']]);
-  const listed = await launch(launcher, ['repos'], { HOME: env.HOME, PATH: '/usr/bin:/bin' }, elsewhere);
+  const listed = await launch(launcher, ['repos'], { HOME: env.HOME, PATH: systemPath() }, elsewhere);
   assert.equal(listed.code, 0, JSON.stringify(listed.error));
   assert.deepEqual([listed.json.root, listed.json.repositories.map(item => item.id)], [after, ['personal/main/room']]);
   const fixed = await run(['--root', after, 'agents', 'status']);
@@ -1150,7 +1257,7 @@ test('records written before roots were recorded, with the core inside the works
   await writeFile(recordsFile, JSON.stringify({ ...records, items: records.items.map(({ root, ...item }) => item) }));
 
   const after = join(base, 'moved legacy');
-  await exec('mv', [before, after]);
+  await rename(before, after);
   const status = await hub(after, '--root', after, 'agents', 'status');
   const states = kind => status.json.items.filter(item => item.kind === kind).map(item => item.state);
   assert.deepEqual(states('guard'), ['moved']);
@@ -1178,7 +1285,7 @@ test('records written before roots were recorded, with the core inside the works
 
 // spec: repository-registry / Remedies use the launcher
 // spec: agent-installation / Second workspace
-test('a workspace path with a backtick and a newline keeps the skill\'s commands runnable and its owner readable', async t => {
+test('a workspace path with a backtick and a newline keeps the skill\'s commands runnable and its owner readable', posixOnly('a Windows file name cannot hold a newline'), async t => {
   const { base, env, run, agents } = await fixture(t);
   const odd = join(base, 'odd `tick`\nline');
   assert.equal((await run(['init', odd])).code, 0);
@@ -1191,7 +1298,7 @@ test('a workspace path with a backtick and a newline keeps the skill\'s commands
   const text = await readFile(join(base, 'claude/skills/my-repos/SKILL.md'), 'utf8');
   const read = text.match(/- the room: `` (.+? read personal\/main room) ``/s)?.[1];
   assert.ok(read, text);
-  const { stdout } = await exec('/bin/sh', ['-c', read], { cwd: base, env: { HOME: env.HOME, PATH: '/usr/bin:/bin' } });
+  const { stdout } = await exec(posixShell, ['-c', read], { cwd: base, env: { ...basics, HOME: env.HOME, PATH: systemPath() } });
   assert.equal(JSON.parse(stdout).okf.title, 'the room');
   assert.ok(text.includes(`- Workspace: ${JSON.stringify(odd)}\n`));
   // Another workspace reads that skill's owner exactly.
@@ -1206,6 +1313,7 @@ test('a routing skill in the shared ~/.agents/skills location alone also makes a
   await repository(workspace, 'room', { title: 'the room', resource: 'https://github.com/me/room' });
   assert.equal((await agents('install', '--agent', 'codex')).code, 0);
   await rm(join(env.HOME, '.local/bin/context-kit'));
+  await rm(join(env.HOME, '.local/bin/context-kit.cmd'), { force: true });
   const second = join(base, 'second');
   assert.equal((await run(['init', second])).code, 0);
   const refused = await run(['--root', second, 'agents', 'install', '--agent', 'claude']);
@@ -1224,9 +1332,9 @@ async function editRecords(workspace, edit) {
 // inodes, the installed content.
 async function restoreCopies(base, directory) {
   const backup = join(base, `backup-${Date.now()}`);
-  await promisify(execFile)('cp', ['-R', directory, backup]);
+  await cp(directory, backup, { recursive: true, verbatimSymlinks: true });
   await rm(directory, { recursive: true });
-  await promisify(execFile)('cp', ['-R', backup, directory]);
+  await cp(backup, directory, { recursive: true, verbatimSymlinks: true });
 }
 
 // spec: agent-installation / Foreign and edited skills are preserved
@@ -1348,9 +1456,9 @@ test('a legacy Codex copy replaced since install is left in place and its record
   const legacy = await legacyCodexInstall(machine, join(base, 'codex'));
   // Its records keep the identities the move kept; one copy is recreated, as a restore would.
   const backup = join(base, 'reflect-backup');
-  await promisify(execFile)('cp', ['-R', join(legacy, 'reflect'), backup]);
+  await cp(join(legacy, 'reflect'), backup, { recursive: true });
   await rm(join(legacy, 'reflect'), { recursive: true });
-  await promisify(execFile)('cp', ['-R', backup, join(legacy, 'reflect')]);
+  await cp(backup, join(legacy, 'reflect'), { recursive: true });
   for (const flags of [[], ['--force']]) {
     const result = await agents('install', '--agent', 'codex', ...flags);
     const reflect = result.json.results.find(item => item.path === join(legacy, 'reflect'));
@@ -1448,7 +1556,7 @@ test('install sweeps launcher temporaries over an hour old by their exact name, 
   const others = [`${stale}-x`, `.context-kit.context-kit-${Date.now() - 2 * 3600000}`, `.other.context-kit-1-${Date.now() - 2 * 3600000}`];
   for (const name of [stale, fresh, ...others]) await writeFile(join(directory, name), 'temporary\n');
   assert.equal((await agents('install')).code, 0);
-  assert.deepEqual((await readdir(directory)).sort(), ['context-kit', fresh, ...others].sort());
+  assert.deepEqual((await readdir(directory)).sort(), ['context-kit', ...(WINDOWS ? ['context-kit.cmd'] : []), fresh, ...others].sort());
 });
 
 // Device numbers aren't stable on btrfs subvolumes, NFS or in containers; with a birth time,
@@ -1483,7 +1591,7 @@ test('--global-rule writes a small Claude Code user rule naming the resolve oper
   const text = await readFile(ruleOf(base), 'utf8');
   assert.ok(points(text) < 600, `${points(text)} characters`);
   assert.match(text, /`open_repo` tool of the `context-workspace` MCP server/);
-  assert.ok(text.includes(`${join(base, 'home/.local/bin/context-kit')} repos open <repo>`), text);
+  assert.ok(text.includes(`${shellWord(join(base, 'home/.local/bin/context-kit'))} repos open <repo>`), text);
   assert.doesNotMatch(text, /the room|fayelore|github\.com\/me\/room/);
   assert.doesNotMatch(text, /^---/, 'no paths frontmatter: it loads in every project');
   const status = (await agents('status')).json.items.find(item => item.kind === 'rule');
@@ -1632,11 +1740,11 @@ test('an install killed just after the rule is put in place is completed by the 
   await writeFile(preload, `import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 const link = fs.link;
-fs.link = async (from, to) => { const result = await link(from, to); if (String(to).endsWith('/rules/context-kit.md')) process.kill(process.pid, 'SIGKILL'); return result; };
+fs.link = async (from, to) => { const result = await link(from, to); if (/[\\\\/]rules[\\\\/]context-kit\\.md$/.test(String(to))) ${die}; return result; };
 syncBuiltinESMExports();
 `);
-  const killed = await exec(process.execPath, ['--import', preload, join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude', '--global-rule'], { env })
-    .then(() => 'finished', error => error.signal);
+  const killed = await exec(process.execPath, ['--import', fileUrl(preload), join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude', '--global-rule'], { env })
+    .then(() => 'finished', killedBy);
   assert.equal(killed, 'SIGKILL');
   assert.equal((await agents('status')).json.items.find(item => item.kind === 'rule').state, 'pending');
   const next = await agents('install', '--agent', 'claude');
@@ -1773,7 +1881,7 @@ test('Copilot CLI and Cursor config files gain one entry in their shape, and uni
   const cursor = JSON.parse(await readFile(cursorConfig(env), 'utf8'));
   assert.deepEqual(cursor, { mcpServers: { notes: { command: 'notes-mcp' }, 'context-workspace': { type: 'stdio', command: node, args } }, other: [1, 2] });
   assert.ok((await readFile(copilotConfig(env), 'utf8')).startsWith('{\n    "mcpServers": {\n        "notes": {'), 'the user\'s text is kept, not reformatted');
-  assert.equal((await lstat(copilotConfig(env))).mode & 0o777, 0o640);
+  if (!WINDOWS) assert.equal((await lstat(copilotConfig(env))).mode & 0o777, 0o640);
   assert.deepEqual((await agents('status')).json.items.filter(item => item.kind === 'mcp').map(item => [item.agent, item.state]), [['copilot', 'installed'], ['cursor', 'installed']]);
   assert.deepEqual((await agents('install', '--agent', 'copilot,cursor')).json.results.filter(item => item.kind === 'mcp').map(item => item.action), ['unchanged', 'unchanged']);
 
@@ -1956,7 +2064,7 @@ async function racer(base) {
   await writeFile(preload, racePreload);
   const flag = join(base, 'race.flag');
   racer.fired = async () => !await exists(flag);
-  return async (at, key = 'server') => { await writeFile(flag, ''); return { NODE_OPTIONS: `--import=${preload}`, RACE_AT: at, RACE_FLAG: flag, RACE_KEY: key }; };
+  return async (at, key = 'server') => { await writeFile(flag, ''); return { NODE_OPTIONS: `--import=${fileUrl(preload)}`, RACE_AT: at, RACE_FLAG: flag, RACE_KEY: key }; };
 }
 
 // spec: agent-installation / Other servers are kept
@@ -2053,7 +2161,7 @@ test('a config link retargeted to another file is not edited or deleted, and a r
   assert.deepEqual([install.action, install.code], ['conflict', 'MCP_REPLACED']);
   const removed = (await agents('uninstall')).json.results.find(item => item.kind === 'mcp');
   assert.deepEqual([removed.action, removed.code], ['skipped', 'MCP_REPLACED']);
-  assert.match(removed.reason, new RegExp(`now leads to ${foreign}`));
+  assert.match(removed.reason, new RegExp(`now leads to ${literal(foreign)}`));
   assert.equal(await readFile(foreign, 'utf8'), bytes);
   assert.ok((await lstat(cursorConfig(env))).isSymbolicLink());
 
@@ -2105,7 +2213,7 @@ test('GEMINI_CLI_HOME away from HOME is refused before anything is written', asy
   const { base, env, workspace, run, calls } = await fixture(t, { agents: ['gemini'] });
   const refused = await run(['--root', workspace, 'agents', 'install', '--agent', 'claude,gemini'], { GEMINI_CLI_HOME: join(base, 'gemini-home') });
   assert.equal(refused.error.code, 'GEMINI_HOME_UNSUPPORTED');
-  assert.match(refused.error.message, new RegExp(join(base, 'gemini-home', '.agents', 'skills')));
+  assert.match(refused.error.message, new RegExp(literal(join(base, 'gemini-home', '.agents', 'skills'))));
   assert.deepEqual(await readdir(env.HOME), []);
   assert.equal(await exists(join(workspace, '.state/agents.json')), false);
   assert.deepEqual(await calls(), []);
@@ -2207,7 +2315,7 @@ syncBuiltinESMExports();
 
 // spec: agent-installation / Other servers are kept
 // spec: agent-installation / Late write displaced
-test('a late write through a descriptor to the file install replaced or uninstall deleted is kept, then displaced and reported', async t => {
+test('a late write through a descriptor to the file install replaced or uninstall deleted is kept, then displaced and reported', posixOnly('a write through a descriptor to a replaced or deleted file needs POSIX file semantics'), async t => {
   for (const phase of ['install', 'uninstall']) {
     const { base, env, run, workspace, agents, later } = await fixture(t, { agents: [] });
     const preload = join(base, 'late.mjs');
@@ -2216,7 +2324,7 @@ test('a late write through a descriptor to the file install replaced or uninstal
     if (phase === 'install') { await mkdir(directory); await writeFile(cursorConfig(env), '{"mcpServers":{},"original":true}'); }
     else assert.equal((await agents('install', '--agent', 'cursor')).code, 0);
     const args = phase === 'install' ? ['install', '--agent', 'cursor'] : ['uninstall'];
-    const result = await run(['--root', workspace, 'agents', ...args], { NODE_OPTIONS: `--import=${preload}`, LATE: phase });
+    const result = await run(['--root', workspace, 'agents', ...args], { NODE_OPTIONS: `--import=${fileUrl(preload)}`, LATE: phase });
     assert.equal(result.code, 0, JSON.stringify(result.error));
     const holding = async () => (await Promise.all((await readdir(directory)).map(async name => [name, await readFile(join(directory, name), 'utf8')])))
       .filter(([, text]) => text.includes('lateHarnessWrite')).map(([name]) => name);
@@ -2305,7 +2413,7 @@ fs.rm = async (path, options) => {
 };
 syncBuiltinESMExports();
 `);
-  const lost = await run(['--root', workspace, 'agents', 'uninstall'], { NODE_OPTIONS: `--import=${preload}` });
+  const lost = await run(['--root', workspace, 'agents', 'uninstall'], { NODE_OPTIONS: `--import=${fileUrl(preload)}` });
   assert.equal(lost.error?.code, 'AGENTS_BUSY');
   assert.equal((await readdir(shared)).length, before - 1, 'only the skill removed before the takeover is gone');
   assert.equal(JSON.parse(await readFile(join(workspace, '.state/.lock-agents'), 'utf8')).token, 'taken-over', 'the other holder\'s lock is left');
@@ -2360,7 +2468,7 @@ async function hubSource(base, name) {
   await write({ 'hub.json': JSON.stringify({ version: 1, id: `team/${name}`, description: `${name} hub.`, documents: ['README.md'], skills: [], links: [] }),
     'README.md': `---\ntype: Guide\ntitle: ${name}\n---\n\n# ${name}\n` });
   const add = (file, fields) => write({ [file]: `---\ntype: Repository\n${Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n')}\n---\n\n# ${fields.title}\n` });
-  return { url: `file://${path}`, add };
+  return { url: fileUrl(path), add };
 }
 // The skill body's text after its frontmatter.
 const bodyOf = text => text.slice(text.indexOf('\n---\n') + 5);
@@ -2379,7 +2487,7 @@ test('mounts upgrade refreshes the installed my-repos with the new repository an
   assert.equal(upgraded.code, 0, JSON.stringify(upgraded.error));
   assert.deepEqual(upgraded.json.skills.filter(item => item.name === 'my-repos').map(item => [item.agent, item.action]), [['claude', 'updated']]);
   const body = bodyOf(await readFile(installed, 'utf8'));
-  const launcher = join(env.HOME, '.local/bin/context-kit');
+  const launcher = shellWord(join(env.HOME, '.local/bin/context-kit'));
   assert.ok(body.includes(`- \`billing\`: clone it with \`${launcher} repos clone shared:/repos/billing\`, or if the user has it elsewhere, record that with \`${launcher} repos locate shared:/repos/billing <path>\`.`), body);
 });
 
@@ -2390,12 +2498,12 @@ test('a workspace whose only repositories are in an unfetched mount still gets a
   await source.add('repos/orders.md', { title: 'orders', resource: 'https://github.com/example/orders' });
   assert.equal((await run(['--root', workspace, 'mounts', 'add', 'shared', source.url])).code, 0);
   // Another machine: the pin came with the workspace, its content did not.
-  await exec('chmod', ['-R', 'u+w', join(workspace, '.state/mounts')]);
+  await writable(join(workspace, '.state/mounts'));
   await rm(join(workspace, '.state/mounts'), { recursive: true, force: true });
   const elsewhere = join(base, 'elsewhere');
   await mkdir(elsewhere);
   await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude,codex'], { cwd: elsewhere, env });
-  const launcher = join(env.HOME, '.local/bin/context-kit');
+  const launcher = shellWord(join(env.HOME, '.local/bin/context-kit'));
   for (const agent of ['claude', 'codex']) {
     const text = await readFile(join(skillsOf(base, agent), 'my-repos/SKILL.md'), 'utf8');
     const front = parseYaml(text.match(/^---\n([\s\S]*?)\n---\n/)[1]);
@@ -2414,7 +2522,7 @@ test('the recovery commands run as written from an unrelated directory fetch the
   const source = await hubSource(base, 'shared');
   await source.add('repos/orders.md', { title: 'orders', resource: 'https://github.com/example/orders' });
   assert.equal((await run(['--root', workspace, 'mounts', 'add', 'shared', source.url])).code, 0);
-  await exec('chmod', ['-R', 'u+w', join(workspace, '.state/mounts')]);
+  await writable(join(workspace, '.state/mounts'));
   await rm(join(workspace, '.state/mounts'), { recursive: true, force: true });
   assert.equal((await run(['--root', workspace, 'agents', 'install', '--agent', 'claude'])).code, 0);
   const installed = join(base, 'claude/skills/my-repos/SKILL.md');
@@ -2423,10 +2531,10 @@ test('the recovery commands run as written from an unrelated directory fetch the
   const sync = body.match(/`([^`]+ repos sync)`/)[1];
   const elsewhere = join(base, 'elsewhere');
   await mkdir(elsewhere);
-  const shell = { HOME: env.HOME, PATH: '/usr/bin:/bin' };
-  const fetched = JSON.parse((await exec('/bin/sh', ['-c', fetch], { cwd: elsewhere, env: shell })).stdout);
+  const shell = { ...basics, HOME: env.HOME, PATH: systemPath() };
+  const fetched = JSON.parse((await exec(posixShell, ['-c', fetch], { cwd: elsewhere, env: shell })).stdout);
   assert.deepEqual(fetched.mounts.map(mount => [mount.name, mount.status, mount.outcome]), [['shared', 'fetched', 'fetched']]);
-  await exec('/bin/sh', ['-c', sync], { cwd: elsewhere, env: shell });
+  await exec(posixShell, ['-c', sync], { cwd: elsewhere, env: shell });
   assert.deepEqual(await readdir(elsewhere), []);
   const text = await readFile(installed, 'utf8');
   const front = parseYaml(text.match(/^---\n([\s\S]*?)\n---\n/)[1]);

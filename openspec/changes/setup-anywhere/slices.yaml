@@ -5,7 +5,9 @@ slices:
     implements:
       - agent-installation / Windows launcher
       - agent-installation / Commands on Windows
-    paths: ["lib/install.mjs", "test/e2e/**", ".github/workflows/checks.yml", ".context-kit/landing.json", "docs/testing.md", "skills/context-kit/references/addons-and-install.md", "README.md", "openspec/changes/setup-anywhere/tasks.md"]
+    # lib/repos.mjs renders the routing skill's PowerShell form. The other lib files fix path
+    # containment and reported paths that assumed "/" separators, which the Windows job showed.
+    paths: ["lib/install.mjs", "lib/repos.mjs", "lib/files.mjs", "lib/workspace.mjs", "lib/mounts.mjs", "lib/repo-context.mjs", "lib/specs/links.mjs", "test/e2e/**", ".github/workflows/checks.yml", ".context-kit/landing.json", "docs/testing.md", "skills/context-kit/references/addons-and-install.md", "README.md", "openspec/changes/setup-anywhere/tasks.md", "openspec/changes/setup-anywhere/slices.yaml"]
   - id: join
     title: setup --from joins an existing workspace, and SETUP.md for agents
     implements:
