@@ -73,6 +73,11 @@ Antigravity CLI come later. Reinstalling for Codex moves the copies an
 older core put in `$CODEX_HOME/skills` to `~/.agents/skills`, removing each only
 after its replacement is in place and matches; one you edited is kept and reported.
 
+It runs natively on Windows too, from PowerShell, cmd or Git Bash: install also
+writes a `context-kit.cmd` launcher beside `context-kit`, and finds `claude.exe` and
+npm's `.cmd` shims (Codex, Gemini CLI) on `PATH`. In Windows PowerShell 5.1, run
+`npx.cmd` rather than `npx`, which the default execution policy blocks.
+
 | Addon | Gives you |
 |---|---|
 | `core` (always) | OKF hubs, progressive `browse`/`read`, `search`, `capture`, skills |

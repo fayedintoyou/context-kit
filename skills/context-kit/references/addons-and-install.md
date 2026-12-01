@@ -234,6 +234,14 @@ npm run agents -- uninstall [--agent claude,codex]
 - A managed `context-kit` launcher goes to `$XDG_BIN_HOME` or `~/.local/bin`, and
   one workspace per user owns it and `my-repos` (`WORKSPACE_CONFLICT` otherwise;
   see `repositories`).
+- On Windows a managed `context-kit.cmd` goes beside it, for PowerShell and cmd
+  (Git Bash runs the `context-kit` script). It follows the same ownership, conflict,
+  moved-workspace and uninstall rules, and `my-repos` adds its PowerShell form,
+  `& '<path>\context-kit.cmd' <command>`. `claude.exe` and npm's `.cmd` shims (npm,
+  Codex, Gemini CLI) are found through `PATHEXT`; a shim runs through `cmd.exe` with
+  its arguments quoted, and refuses one holding `%` (`INVALID_INPUT`). Without
+  `HOME`, as in PowerShell, the profile directory is home. `--link` needs symbolic
+  links, which Windows allows only in Developer Mode or as administrator.
 - `status` reports each item `installed`, `changed`, `stale` (source changed;
   reinstall), `missing`, `replaced` (another copy in its place) or `pending` (an
   interrupted install), `broken` if the Node path moved, and `moved` if it was
@@ -241,7 +249,8 @@ npm run agents -- uninstall [--agent claude,codex]
   `missing`; the rule is `installed`, `edited`, `missing`, `replaced` or `pending`;
   a config-file registration is `installed`, `edited`, `missing`, `replaced`,
   `pending` or `malformed`.
-  The launcher also reports `onPath`.
+  The launcher also reports `onPath`; off `PATH`, `context-kit.cmd`'s reason gives
+  the PowerShell command that adds its directory to the user's `Path`.
 - Discovery checks: `CONTEXT_KIT_HARNESS_SMOKE=1 node --test test/e2e/discovery.test.mjs`
   proves that real Claude Code and Codex sessions started outside any checkout list
   `my-repos`; Gemini CLI, Copilot CLI and Cursor are checked by hand

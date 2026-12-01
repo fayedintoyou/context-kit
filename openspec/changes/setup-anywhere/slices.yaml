@@ -1,0 +1,16 @@
+# Slices merge to main one at a time (spec links wait for a slice to start).
+slices:
+  - id: windows
+    title: Cross-platform test fakes, a Windows CI job, command shims and the context-kit.cmd launcher
+    implements:
+      - agent-installation / Windows launcher
+      - agent-installation / Commands on Windows
+    # lib/repos.mjs renders the routing skill's PowerShell form. The other lib files fix path
+    # containment and reported paths that assumed "/" separators, which the Windows job showed.
+    paths: ["lib/install.mjs", "lib/repos.mjs", "lib/files.mjs", "lib/workspace.mjs", "lib/mounts.mjs", "lib/repo-context.mjs", "lib/specs/links.mjs", "test/e2e/**", ".github/workflows/checks.yml", ".context-kit/landing.json", "docs/testing.md", "skills/context-kit/references/addons-and-install.md", "README.md", "openspec/changes/setup-anywhere/tasks.md", "openspec/changes/setup-anywhere/slices.yaml"]
+  - id: join
+    title: setup --from joins an existing workspace, and SETUP.md for agents
+    implements:
+      - agent-installation / One-command setup
+    depends_on: [windows]
+    paths: ["lib/install.mjs", "bin/hub.mjs", "lib/help.mjs", "SETUP.md", "test/e2e/agents.test.mjs", "test/e2e/help.test.mjs", "test/manual-checks.md", "skills/context-kit/references/**", "README.md", "openspec/changes/setup-anywhere/tasks.md"]

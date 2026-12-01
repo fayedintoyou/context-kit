@@ -52,6 +52,45 @@ A unit test in `test/unit/` is allowed only when all of these hold:
 Do not add unit tests to cover implementation details an end-to-end test already
 exercises. Prefer extending an end-to-end test.
 
+## Windows
+
+The `windows` job in `.github/workflows/checks.yml` runs the link check and the
+`agents`, `instance`, `repos` and `workspace` suites natively on `windows-latest`
+with Node 24, and is a required check. Helpers in `test/e2e/support/platform.mjs`
+keep tests portable:
+
+- `fakeCli` writes a fake harness CLI: an executable Node script, or on Windows a
+  `.cmd` shim running a Node script, as npm's shims do.
+- `searchPath` and `systemPath` build a minimal `PATH`; `environment` merges
+  environments with one key per variable, since Windows names are caseless.
+- `posixShell` is `/bin/sh`, or Git's `sh.exe`, as Git Bash runs commands for an agent.
+- `windowsOnly` marks the Windows scenarios (`Run from anywhere on Windows`,
+  `Harness CLIs as shims`, `No HOME`); their evidence is this job.
+- `posixOnly(reason)` skips a test that needs a POSIX facility. Each one is listed
+  here with its reason:
+
+  - `agents`: *a hook that cannot be written still leaves the move recorded*: a
+    directory's mode does not stop writes on Windows.
+  - `agents`: *a hook that cannot be read is reported and never replaced*: a file's
+    mode does not stop reads.
+  - `agents`: *a workspace path with a backtick and a newline keeps the skill's
+    commands runnable*: a Windows file name cannot hold a newline.
+  - `agents`: *a late write through a descriptor to the file install replaced or
+    uninstall deleted is kept*: the write needs POSIX file semantics for a replaced or
+    deleted file that is still open.
+  - `repos`: *a main checkout whose path holds a newline is recorded through its
+    worktree*: a Windows file name cannot hold a newline.
+
+  Parts of three tests are skipped the same way: the unwritable half of *an
+  unwritable or symlinked shared directory keeps every legacy Codex copy* (its
+  symlinked half runs), and the file-mode checks in *the launcher runs the workspace
+  from any directory* and *Copilot CLI and Cursor config files gain one entry*.
+
+On Windows the core is checked out with LF endings, as npm installs it. The tests
+`Disable an addon and reinstall` and `A pull rebuilds the skill` make the workspace a
+checkout with `core.autocrlf=true`, so its text files end lines in CRLF, as Git for
+Windows checks them out by default.
+
 ## Manual checks
 
 A scenario about an agent's reasoning rather than program behavior goes in

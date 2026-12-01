@@ -35,6 +35,25 @@ jobs:
       - run: node bin/hub.mjs validate
       - run: npx --no-install openspec validate --all --strict --no-interactive
 
+  # Native Windows: the install, workspace and repository suites and the link check, on Node 24.
+  # Tests that need POSIX facilities skip there with a reason (docs/testing.md lists them); the
+  # Windows-only scenarios run only here. The core is checked out with LF endings, as npm installs
+  # it; tests that need a CRLF checkout (core.autocrlf=true, Git for Windows' default) set it up.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/instance.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs
+
   # A fresh structural audit and requirement checklist. Semantic review stays a
   # separate, evidence-based task (skills/audit-canonical-specs/SKILL.md).
   audit:

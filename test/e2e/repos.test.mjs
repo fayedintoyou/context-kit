@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { WINDOWS, basics, environment, fileUrl, literal, posixOnly, posixShell, searchPath, shellWord, systemPath, writable } from './support/platform.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -19,7 +20,7 @@ const gitEnv = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NA
 async function fixture(t, ...initArgs) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-repos-')));
   // Fetched mounts are read-only on disk.
-  t.after(async () => { await exec('chmod', ['-R', 'u+w', base]).catch(() => {}); await rm(base, { recursive: true, force: true }); });
+  t.after(async () => { await writable(base).catch(() => {}); await rm(base, { recursive: true, force: true }); });
   const env = { ...process.env, ...gitEnv, HOME: join(base, 'home'), XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config') };
   delete env.CONTEXT_KIT_ROOT;
   delete env.XDG_BIN_HOME;
@@ -59,7 +60,7 @@ async function fixture(t, ...initArgs) {
     await exec('git', ['commit', '-qm', 'start'], { cwd: source, env });
     const bare = join(base, 'upstreams', `${name}.git`);
     await exec('git', ['clone', '-q', '--bare', source, bare]);
-    return `file://${bare}`;
+    return fileUrl(bare);
   };
   const commit = path => exec('git', ['commit', '-q', '--allow-empty', '-m', 'start'], { cwd: path, env });
   // A git repository holding a hub with the given Repository concepts (file name to fields) and
@@ -79,7 +80,7 @@ async function fixture(t, ...initArgs) {
     };
     await change(repositories, { 'hub.json': JSON.stringify({ version: 1, id: `team/${name}`, description: `${name} hub.`, documents: ['README.md'], skills: [], links: [] }),
       'README.md': `---\ntype: Guide\ntitle: ${name}\n---\n\n# ${name}\n`, ...files });
-    return { url: `file://${path}`, path, change };
+    return { url: fileUrl(path), path, change };
   };
   const mount = async (name, source) => {
     const added = await cli('mounts', 'add', name, source.url);
@@ -171,7 +172,7 @@ test('a copy of the workspace on another machine starts with every repository mi
   assert.equal((await cli('repos')).json.repositories[0].status, 'located');
   // What another machine gets from git: everything but the untracked state.
   const elsewhere = join(base, 'elsewhere');
-  await cp(workspace, elsewhere, { recursive: true, filter: source => !source.includes('/.state') });
+  await cp(workspace, elsewhere, { recursive: true, filter: source => !/[\\/]\.state(?:[\\/]|$)/.test(source) });
   const fresh = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', elsewhere, 'repos'])).stdout);
   assert.deepEqual(fresh.repositories.map(item => [item.id, item.path, item.status]), [['personal/main/room', null, 'missing']]);
   assert.ok(!(await readFile(join(workspace, 'hubs/personal/room.md'), 'utf8')).includes(base), 'no local path in the hub');
@@ -212,11 +213,12 @@ test('clone makes a checkout of the upstream and records it, refusing an existin
   await exec('git', ['commit', '-qm', 'start'], { cwd: source, env });
   const upstream = join(base, 'garden.git');
   await exec('git', ['clone', '-q', '--bare', source, upstream]);
-  await register('personal', 'garden', { title: 'garden', resource: `file://${upstream}` });
+  await register('personal', 'garden', { title: 'garden', resource: fileUrl(upstream) });
   const cloned = await cli('repos', 'clone', 'garden');
   assert.equal(cloned.code, 0, JSON.stringify(cloned.error));
   assert.equal(cloned.json.repository.path, await realpath(join(env.HOME, 'garden')));
-  assert.equal(await readFile(join(env.HOME, 'garden/README.md'), 'utf8'), 'hello\n');
+  // A clone checks text out with this machine's line endings (CRLF under Git for Windows' autocrlf).
+  assert.equal((await readFile(join(env.HOME, 'garden/README.md'), 'utf8')).replace(/\r\n/g, '\n'), 'hello\n');
   assert.equal((await cli('repos')).json.repositories[0].status, 'located');
   assert.equal((await cli('repos', 'clone', 'garden', join(env.HOME, 'garden'))).error.code, 'DESTINATION_EXISTS');
 });
@@ -307,7 +309,7 @@ test('scan records nothing for a worktree of a bare repository or of a deleted m
   await register('personal', 'studio', { title: 'studio', resource: 'https://github.com/me/studio' });
   await register('personal', 'garden', { title: 'garden', resource: 'https://github.com/me/garden' });
   // A worktree of a bare repository.
-  const bare = (await upstream('room')).slice('file://'.length);
+  const bare = fileURLToPath(await upstream('room'));
   await exec('git', ['remote', 'set-url', 'origin', 'https://github.com/me/room'], { cwd: bare });
   await exec('git', ['worktree', 'add', '-q', join(base, 'code/room-wt')], { cwd: bare });
   // A worktree whose main checkout, and with it the git directory, was deleted.
@@ -337,7 +339,7 @@ test('scan records nothing for a worktree of a bare repository or of a deleted m
 });
 
 // spec: repository-registry / Scan finds a worktree
-test('a main checkout whose path holds a newline is recorded through its worktree, by scan and at a setup prompt', async t => {
+test('a main checkout whose path holds a newline is recorded through its worktree, by scan and at a setup prompt', posixOnly('a Windows file name cannot hold a newline'), async t => {
   const { base, cli, cliInput, register, checkout, commit } = await fixture(t);
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room' });
   await register('personal', 'studio', { title: 'studio', resource: 'https://github.com/me/studio' });
@@ -498,11 +500,11 @@ test('repos setup --ask locates and clones what the answers say, then refreshes 
   const bin = join(base, 'bin');
   await mkdir(bin);
   await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude'],
-    { env: { HOME: env.HOME, CLAUDE_CONFIG_DIR: claude, PATH: `${bin}:/usr/bin:/bin` } });
+    { env: { ...basics, HOME: env.HOME, CLAUDE_CONFIG_DIR: claude, PATH: searchPath(bin) } });
   // Prompts come in id order: garden, then the room.
   const setup = await cliInput(`clone\n${room}\n`, 'repos', 'setup', '--ask');
   assert.equal(setup.code, 0, JSON.stringify(setup.error));
-  assert.match(setup.stderr, /garden \(personal\/main\/garden, file:\/.*\/garden\) is missing/);
+  assert.match(setup.stderr, /garden \(personal\/main\/garden, file:(?:[a-z]:)?\/.*\/garden\) is missing/);
   assert.match(setup.stderr, /the room \(personal\/main\/room, github\.com\/me\/room\) is missing/);
   const garden = await realpath(join(env.HOME, 'garden'));
   assert.deepEqual(setup.json.cloned, [{ id: 'personal/main/garden', path: garden }]);
@@ -522,7 +524,8 @@ test('repos setup --clone clones only the named repository', async t => {
   assert.equal(setup.code, 0, JSON.stringify(setup.error));
   const room = await realpath(join(env.HOME, 'room'));
   assert.deepEqual(setup.json.cloned, [{ id: 'personal/main/room', path: room }]);
-  assert.equal(await readFile(join(room, 'README.md'), 'utf8'), 'room\n');
+  // A clone checks text out with this machine's line endings (CRLF under Git for Windows' autocrlf).
+  assert.equal((await readFile(join(room, 'README.md'), 'utf8')).replace(/\r\n/g, '\n'), 'room\n');
   assert.deepEqual(setup.json.missing.map(item => item.id), ['personal/main/studio']);
   assert.ok(!await exists(join(env.HOME, 'studio')), 'studio is not cloned');
 });
@@ -565,7 +568,7 @@ test('the routing skill tells agents to read each repository\'s instructions bef
   assert.ok(section.length < text.length, 'has a before-changing section');
   assert.match(section, /`AGENTS\.md` \(or `CLAUDE\.md`\)/);
   // Through the core by path until a launcher is installed: no change of directory either way.
-  const read = `${process.execPath} ${join(kit, 'bin/hub.mjs')} --root ${workspace} read personal/main`;
+  const read = `${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(workspace)} read personal/main`;
   assert.ok(section.includes(`- the room: \`${read} room\``), section);
   assert.ok(section.includes(`- the kit: \`${read} kit\``), section);
   assert.doesNotMatch(text, /\bcd\s|npm run/);
@@ -574,8 +577,7 @@ test('the routing skill tells agents to read each repository\'s instructions bef
 // Installs for Claude Code alone on this isolated machine; no agent CLIs, so MCP is skipped.
 const installFor = async ({ base, env, workspace }, args = [], extra = {}) => JSON.parse((await exec(process.execPath,
   [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude', ...args],
-  { env: { HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: '/usr/bin:/bin', ...extra } })).stdout);
-const shellQuote = value => `'${value.replaceAll("'", `'\\''`)}'`;
+  { env: environment(basics, { HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: systemPath() }, extra) })).stdout);
 
 // spec: repository-registry / Body names the server and the launcher
 test('the routing body names the MCP server\'s resolve tool and the launcher command, with no cd', async t => {
@@ -586,22 +588,22 @@ test('the routing body names the MCP server\'s resolve tool and the launcher com
   const bin = join(base, 'my bïn');
   const installed = await installFor(context, ['--name', 'context-home'], { XDG_BIN_HOME: bin });
   assert.equal(installed.results.find(item => item.kind === 'launcher').action, 'installed');
-  const launcher = shellQuote(join(bin, 'context-kit'));
+  const launcher = shellWord(join(bin, 'context-kit'));
   let { body } = await agentSkill(join(base, 'claude/skills/my-repos'));
   assert.ok(body.includes('call the\n`open_repo` tool of the `context-home` MCP server, or run\n' + `\`${launcher} repos open <repo>\``), body);
   assert.doesNotMatch(body, /\bcd\s|npm run/);
   assert.ok(!body.includes(`${workspace} `) && !body.includes(`${workspace}"`), 'the workspace path appears only as the closing note');
   // Run as written from another directory, with a repository's name for <repo>, it resolves the repository.
   const command = body.match(/or run\n`([^`]+)`/)[1].replace('<repo>', "'the room'");
-  const { stdout } = await exec('/bin/sh', ['-c', command], { cwd: base, env: { HOME: context.env.HOME, PATH: '/usr/bin:/bin' } });
+  const { stdout } = await exec(posixShell, ['-c', command], { cwd: base, env: { ...basics, HOME: context.env.HOME, PATH: systemPath() } });
   assert.equal(JSON.parse(stdout).repository.id, 'personal/main/room');
   // On PATH too, the skill keeps the absolute path; the server name is the one registered.
-  await installFor(context, ['--name', 'context-home'], { XDG_BIN_HOME: bin, PATH: `${bin}:/usr/bin:/bin` });
+  await installFor(context, ['--name', 'context-home'], { XDG_BIN_HOME: bin, PATH: searchPath(bin) });
   ({ body } = await agentSkill(join(base, 'claude/skills/my-repos')));
   assert.ok(body.includes('`context-home` MCP server, or run\n' + `\`${launcher} repos open <repo>\``), body);
   // Status renders with the recorded server name and launcher, so the copy is current.
   const status = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'status'],
-    { env: { HOME: context.env.HOME, XDG_BIN_HOME: bin, PATH: '/usr/bin:/bin' } })).stdout);
+    { env: { ...basics, HOME: context.env.HOME, XDG_BIN_HOME: bin, PATH: systemPath() } })).stdout);
   assert.deepEqual(status.items.filter(item => item.name === 'my-repos').map(item => item.state), ['installed']);
 });
 
@@ -610,11 +612,11 @@ test('without this workspace\'s launcher in place, the routing body runs the cor
   const context = await fixture(t);
   const { base, env, workspace, cli, register } = context;
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room' });
-  const direct = `${process.execPath} ${join(kit, 'bin/hub.mjs')} --root ${workspace}`;
+  const direct = `${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(workspace)}`;
   const body = async () => (await agentSkill(join(workspace, '.state/generated/my-repos'))).body;
   const runs = async text => {
     const command = text.match(/or run\n`([^`]+)`/)[1].replace('<repo>', "'the room'");
-    const { stdout } = await exec('/bin/sh', ['-c', command], { cwd: base, env: { HOME: env.HOME, PATH: '/usr/bin:/bin' } });
+    const { stdout } = await exec(posixShell, ['-c', command], { cwd: base, env: { ...basics, HOME: env.HOME, PATH: systemPath() } });
     return [JSON.parse(stdout).repository.id];
   };
   // Never installed: no launcher at all.
@@ -626,9 +628,9 @@ test('without this workspace\'s launcher in place, the routing body runs the cor
   assert.deepEqual(await runs(text), ['personal/main/room']);
   // Installed, then the launcher replaced by someone else's file: back to the core by path.
   await installFor(context);
-  const launcher = join(env.HOME, '.local/bin/context-kit');
+  const launcher = shellWord(join(env.HOME, '.local/bin/context-kit'));
   assert.ok((await body()).includes(`or run\n\`${launcher} repos open <repo>\``));
-  await writeFile(launcher, '#!/bin/sh\necho mine\n');
+  await writeFile(join(env.HOME, '.local/bin/context-kit'), '#!/bin/sh\necho mine\n');
   assert.equal((await cli('repos', 'sync')).code, 0);
   text = await body();
   assert.ok(text.includes(`or run\n\`${direct} repos open <repo>\``) && !text.includes(launcher), text);
@@ -641,7 +643,7 @@ test('clone, locate and concept read commands for a missing repository run throu
   const { base, env, workspace, register } = context;
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room' });
   await installFor(context);
-  const launcher = join(env.HOME, '.local/bin/context-kit');
+  const launcher = shellWord(join(env.HOME, '.local/bin/context-kit'));
   const { body } = await agentSkill(join(base, 'claude/skills/my-repos'));
   assert.ok(body.includes(`clone it with \`${launcher} repos clone personal/main/room\``), body);
   assert.ok(body.includes(`record that with \`${launcher} repos locate personal/main/room <path>\``), body);
@@ -649,7 +651,7 @@ test('clone, locate and concept read commands for a missing repository run throu
   assert.ok(body.includes(`\`${launcher} repos sync\``), body);
   assert.doesNotMatch(body, /\bcd\s|npm run/);
   const read = body.match(/- the room: `([^`]+)`/)[1];
-  const { stdout } = await exec('/bin/sh', ['-c', read], { cwd: base, env: { HOME: env.HOME, PATH: '/usr/bin:/bin' } });
+  const { stdout } = await exec(posixShell, ['-c', read], { cwd: base, env: { ...basics, HOME: env.HOME, PATH: systemPath() } });
   assert.equal(JSON.parse(stdout).okf.title, 'the room');
   assert.equal(workspace, JSON.parse(stdout).root);
 });
@@ -663,7 +665,7 @@ test('the routing body tells agents to open each repository first, by MCP tool a
   await writeFile(join(workspace, 'hubs/personal/lemon.md'), lemon);
   await cli('repos', 'locate', 'room', await checkout(join(base, 'room'), { origin: 'https://github.com/me/room' }));
   await installFor(context, ['--name', 'context-home']);
-  const launcher = join(env.HOME, '.local/bin/context-kit');
+  const launcher = shellWord(join(env.HOME, '.local/bin/context-kit'));
   const skill = join(base, 'claude/skills/my-repos');
   const { text, front, body } = await agentSkill(skill);
   const ids = ['personal/main/lemon', 'personal/main/room'];
@@ -677,7 +679,7 @@ test('the routing body tells agents to open each repository first, by MCP tool a
   assert.doesNotMatch(body, /list_repos|\bcd\s|npm run/);
   // Run as written from another directory, the open command resolves the repository.
   const room = body.match(/- the room: open with `([^`]+)`/)[1];
-  const { stdout } = await exec('/bin/sh', ['-c', room], { cwd: base, env: { HOME: env.HOME, PATH: '/usr/bin:/bin' } });
+  const { stdout } = await exec(posixShell, ['-c', room], { cwd: base, env: { ...basics, HOME: env.HOME, PATH: systemPath() } });
   const result = JSON.parse(stdout);
   assert.equal(result.repository.id, 'personal/main/room');
   assert.equal(result.status, 'located');
@@ -712,14 +714,14 @@ test('generated routing skills use only standard Agent Skills frontmatter', asyn
   const { front } = await agentSkill(join(workspace, '.state/generated/my-repos'));
   assert.deepEqual(Object.keys(front.metadata), ['personal/main/garden', 'personal/main/room']);
   assert.match(front.metadata['personal/main/garden'], /\(missing on this machine\)/);
-  assert.match(front.metadata['personal/main/room'], / at \/.*keywords: personal site/);
+  assert.match(front.metadata['personal/main/room'], / at (?:\/|[A-Z]:\\).*keywords: personal site/);
 });
 
 // spec: repository-registry / Keywords reach the description
 test('keywords reach the installed description on install and after sync', async t => {
   const { base, env, workspace, cli, register } = await fixture(t);
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room', aliases: ['room'], keywords: ['personal site', 'portfolio'] });
-  const installEnv = { HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: '/usr/bin:/bin' };
+  const installEnv = { ...basics, HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: systemPath() };
   const installed = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude'], { env: installEnv })).stdout);
   assert.deepEqual(installed.skipped, {});
   const installedSkill = join(base, 'claude/skills/my-repos');
@@ -966,7 +968,7 @@ test('repositories work in a core-only workspace', async t => {
   const bin = join(base, 'bin');
   await mkdir(bin);
   const installed = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude'],
-    { env: { HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: `${bin}:/usr/bin:/bin` } })).stdout);
+    { env: { ...basics, HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: searchPath(bin) } })).stdout);
   assert.deepEqual(installed.results.filter(item => item.kind === 'skill').map(item => item.name), ['context-kit', 'my-repos']);
 });
 
@@ -1003,7 +1005,7 @@ test('repos add --path registers a team hub repository from its checkout', async
   const concept = await readFile(join(workspace, 'hubs/team/billing.md'), 'utf8');
   assert.match(concept, /^resource: git@github.com:acme\/billing.git$/m);
   assert.ok(!concept.includes(path), 'the path stays out of the hub');
-  assert.ok((await readFile(join(workspace, '.state/generated/my-repos/SKILL.md'), 'utf8')).includes(`git@github.com:acme/billing.git at ${path}`));
+  assert.ok((await agentSkill(join(workspace, '.state/generated/my-repos'))).front.metadata['team/platform/billing'].includes(`git@github.com:acme/billing.git at ${path}`));
 });
 
 // spec: repository-registry / Already registered
@@ -1079,7 +1081,8 @@ test('repos add --path stores a token-carrying origin only in its clean form, ev
   const concept = await readFile(join(workspace, 'hubs/personal/billing.md'), 'utf8');
   assert.equal(parseYaml(concept.match(/^---\n([\s\S]*?)\n---\n/)[1]).resource, 'https://github.com/acme/billing.git');
   assert.match(await readFile(join(workspace, 'hubs/personal/index.md'), 'utf8'), /\[billing\]\(billing\.md\) - Repository https:\/\/github\.com\/acme\/billing\.git\./);
-  assert.ok((await readFile(join(workspace, '.state/generated/my-repos/SKILL.md'), 'utf8')).includes(`https://github.com/acme/billing.git at ${path}`));
+  // Read through YAML: a Windows path is written double-quoted, its backslashes escaped.
+  assert.ok((await agentSkill(join(workspace, '.state/generated/my-repos'))).front.metadata['personal/main/billing'].includes(`https://github.com/acme/billing.git at ${path}`));
   const listed = await rawCli(env, workspace, 'repos');
   const validate = await rawCli(env, workspace, 'validate');
   assert.equal(validate.code, 0, validate.stderr);
@@ -1206,11 +1209,13 @@ test('an ssh login that may be a token is dropped, a well-known one kept', async
 // spec: repository-registry / scp-like path kept
 test('a clean scp-like upstream still reaches the same path over ssh, with or without its login', async t => {
   const { base, env, workspace } = await fixture(t);
-  // A fake ssh that records what git asks it to run, then fails.
+  // A fake ssh that records what git asks it to run, then fails. Git runs the command through
+  // its sh (Git's own on Windows), which reads forward slashes in a Windows path.
   const log = join(base, 'ssh.log');
-  const ssh = join(base, 'fake-ssh');
-  await writeFile(ssh, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nexit 1\n`, { mode: 0o755 });
-  const sshEnv = { ...env, GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'simple' };
+  const ssh = join(base, 'fake-ssh.cjs');
+  await writeFile(ssh, `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n');\nprocess.exit(1);\n`);
+  const slashed = path => shellWord(path.replaceAll('\\', '/'));
+  const sshEnv = { ...env, GIT_SSH_COMMAND: `${slashed(process.execPath)} ${slashed(ssh)}`, GIT_SSH_VARIANT: 'simple' };
   assert.equal((await rawCli(sshEnv, workspace, 'repos', 'add', 'personal/main', 'abcdefghijKLMNOPQRST@git.example.com:repos/team/mill.git')).code, 0);
   assert.equal((await rawCli(sshEnv, workspace, 'repos', 'add', 'personal/main', 'faye@git.example.com:repos/team/kiln.git')).code, 0);
   for (const name of ['mill', 'kiln']) {
@@ -1287,7 +1292,7 @@ test('repos which on a linked worktree given through a symlink reports worktree 
   assert.equal(out.json.path, elsewhere);
   assert.equal(out.json.checkout, undefined);
   // A worktree of a bare repository: worktree, with no main and a reason.
-  const bare = (await f.upstream('studio')).slice('file://'.length);
+  const bare = fileURLToPath(await f.upstream('studio'));
   await exec('git', ['remote', 'set-url', 'origin', 'https://github.com/me/studio'], { cwd: bare });
   await exec('git', ['worktree', 'add', '-q', join(f.base, 'code/studio-wt')], { cwd: bare });
   const ofBare = await whichFrom(f, f.base, join(f.base, 'code/studio-wt'));
@@ -1326,7 +1331,7 @@ test('repos which inside a registered submodule names it, and inside an unrelate
   const f = await fixture(t);
   await f.register('personal', 'room', room);
   await f.register('personal', 'studio', studio);
-  const source = (await f.upstream('studio')).slice('file://'.length);
+  const source = fileURLToPath(await f.upstream('studio'));
   const top = await f.checkout(join(f.base, 'code/room'), { origin: 'https://github.com/me/room' });
   await f.commit(top);
   await f.cli('repos', 'locate', 'room', top);
@@ -1472,17 +1477,18 @@ test('repos which and repos sync from a linked workspace\'s post-merge hook, whe
 test('repos clone keeps the user\'s git config file (insteadOf, credential helpers) and ignores an inherited GIT_DIR and injected config', async t => {
   const f = await fixture(t);
   await f.register('personal', 'garden', { title: 'garden', resource: 'https://github.com/me/garden' });
-  const bare = (await f.upstream('garden')).slice('file://'.length);
+  const bare = fileURLToPath(await f.upstream('garden'));
   // The user's own global config, as GIT_CONFIG_GLOBAL names it: rewrites the upstream to the local bare copy.
   const config = join(f.base, 'user.gitconfig');
-  await writeFile(config, `[url "file://${bare}"]\n\tinsteadOf = https://github.com/me/garden\n[protocol "file"]\n\tallow = always\n`);
+  await writeFile(config, `[url "${fileUrl(bare)}"]\n\tinsteadOf = https://github.com/me/garden\n[protocol "file"]\n\tallow = always\n`);
   const other = await f.checkout(join(f.base, 'other'), { origin: 'https://github.com/someone/else' });
   const env = { ...f.env, GIT_CONFIG_GLOBAL: config, GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other,
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.file:///nowhere.insteadOf', GIT_CONFIG_VALUE_0: 'https://github.com/me/garden' };
   const destination = join(f.base, 'code/garden');
   const cloned = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', f.workspace, 'repos', 'clone', 'garden', destination], { env })).stdout);
   assert.equal(cloned.repository.status, 'located');
-  assert.equal(await readFile(join(destination, 'README.md'), 'utf8'), 'garden\n');
+  // A clone checks text out with this machine's line endings (CRLF under Git for Windows' autocrlf).
+  assert.equal((await readFile(join(destination, 'README.md'), 'utf8')).replace(/\r\n/g, '\n'), 'garden\n');
   // The other checkout is untouched: no clone into it and no new remote.
   assert.equal((await exec('git', ['-C', other, 'remote'], { env: f.env })).stdout.trim(), 'origin');
 });
@@ -1559,7 +1565,7 @@ test('two people mounting one hub at one commit list the same repositories; the 
   assert.deepEqual(theirs.map(item => item.status), ['missing', 'missing']);
   assert.equal((await ben.cli('repos', 'sync')).code, 0);
   const { body } = await routing(ben.workspace);
-  const direct = `${process.execPath} ${join(kit, 'bin/hub.mjs')} --root ${ben.workspace}`;
+  const direct = `${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(ben.workspace)}`;
   assert.ok(body.includes(`clone it with \`${direct} repos clone shared:/repos/orders\``), body);
   assert.ok(body.includes(`record that with \`${direct} repos locate shared:/repos/orders <path>\``), body);
   assert.ok(body.includes(`\`${direct} read shared:/repos/orders\``), body);
@@ -1722,13 +1728,13 @@ test('a declared mount not fetched here is named in the routing body with its ex
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room' });
   await mount('shared', await hubSource('shared', { 'repos/orders.md': ORDERS }));
   // A fresh machine: the pin is in context-kit.json, its content is not.
-  await exec('chmod', ['-R', 'u+w', join(workspace, '.state/mounts')]);
+  await writable(join(workspace, '.state/mounts'));
   await rm(join(workspace, '.state/mounts'), { recursive: true, force: true });
   const synced = await cli('repos', 'sync');
   assert.equal(synced.code, 0, JSON.stringify(synced.error));
   const { front, body } = await routing(workspace);
   assert.deepEqual(Object.keys(front.metadata), ['personal/main/room']);
-  const direct = `${process.execPath} ${join(kit, 'bin/hub.mjs')} --root ${workspace}`;
+  const direct = `${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(workspace)}`;
   assert.ok(body.includes(`- \`shared\` (unfetched): \`${direct} mounts fetch shared\``), body);
   assert.doesNotMatch(body, /\bcd\s|npm run/);
 });
