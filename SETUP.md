@@ -26,8 +26,8 @@ installed is fine.
 - **Linux:** git and gh from the distribution's packages (or GitHub's own package
   repository for gh), and Node from them too when it is 22 or newer, otherwise from
   nvm.
-- **Windows:** in PowerShell, one package at a time, with the agreements accepted so
-  winget doesn't stop to ask:
+- **Windows:** one package at a time, with the agreements accepted so winget doesn't
+  stop to ask. The commands are the same in PowerShell and Git Bash:
 
   ```powershell
   winget install --exact --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
@@ -37,8 +37,10 @@ installed is fine.
 
   **Before** running an installer, tell the person that Windows may show an approval
   (UAC) prompt on their screen and that they need to approve it there: winget waits,
-  without output, until they do. If an install hasn't finished after five minutes,
-  stop and ask them to look for the prompt (a flashing shield on the taskbar).
+  without output, until they do. Run each install with a tool timeout of at least ten
+  minutes, or in the background, because many agents' default timeout is two minutes.
+  If an install hasn't finished after five minutes, stop and ask them to look for
+  the prompt (a flashing shield on the taskbar).
 
   A shell started before the install doesn't see the new tools, and an agent can't
   restart its own shell. In PowerShell, reload `PATH` in the same command as the next
@@ -52,6 +54,7 @@ installed is fine.
   person to restart the agent, then continue at step 2. When an app started the
   agent (a desktop app, an IDE, or an agent manager such as T3 Code), a new session
   inherits that app's `PATH`, so they need to quit and reopen the app itself.
+
   In Windows PowerShell 5.1 always run `npx.cmd` and `npm.cmd`, never `npx` or
   `npm`: the default execution policy blocks their `.ps1` scripts.
 
@@ -135,7 +138,7 @@ says `onPath`. When it is `false`, its `reason` gives the exact remedy:
 - macOS and Linux: an `export PATH=...` line for the shell profile. Add it to
   `~/.zshrc` or `~/.bashrc`.
 - Windows: a PowerShell command that adds the directory to the user's `Path`. Run it
-  in PowerShell.
+  in PowerShell, or from Git Bash as `powershell.exe -NoProfile -Command "<command>"`.
 
 Agents read `my-repos` and the MCP server either way; the launcher on PATH is for the
 person's own terminal.
@@ -162,7 +165,9 @@ Every `status` item should be `installed`. If one isn't, run
 ## 7. Restart the agents
 
 Agents load skills and MCP servers when a session starts. Ask the person to quit
-and reopen each agent named in `--agent`. In a new session, the `my-repos` skill is
+and reopen each agent named in `--agent`. When an app started the agent (a desktop
+app, an IDE, or an agent manager such as T3 Code), they quit and reopen that app,
+so new sessions see the updated `PATH`. In a new session, the `my-repos` skill is
 listed when the workspace registers repositories, and the workspace's MCP server
 (named after its directory) is connected.
 
