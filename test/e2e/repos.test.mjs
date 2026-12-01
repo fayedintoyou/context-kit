@@ -613,7 +613,7 @@ test('without this workspace\'s launcher in place, the routing body runs the cor
   const context = await fixture(t);
   const { base, env, workspace, cli, register } = context;
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room' });
-  const direct = `${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(workspace)}`;
+  const direct = `${installedCommand('hub', env).map(shellWord).join(' ')} --root ${shellWord(workspace)}`;
   const body = async () => (await agentSkill(join(workspace, '.state/generated/my-repos'))).body;
   const runs = async text => {
     const command = text.match(/or run\n`([^`]+)`/)[1].replace('<repo>', "'the room'");
@@ -1566,7 +1566,7 @@ test('two people mounting one hub at one commit list the same repositories; the 
   assert.deepEqual(theirs.map(item => item.status), ['missing', 'missing']);
   assert.equal((await ben.cli('repos', 'sync')).code, 0);
   const { body } = await routing(ben.workspace);
-  const direct = `${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(ben.workspace)}`;
+  const direct = `${installedCommand('hub', ben.env).map(shellWord).join(' ')} --root ${shellWord(ben.workspace)}`;
   assert.ok(body.includes(`clone it with \`${direct} repos clone shared:/repos/orders\``), body);
   assert.ok(body.includes(`record that with \`${direct} repos locate shared:/repos/orders <path>\``), body);
   assert.ok(body.includes(`\`${direct} read shared:/repos/orders\``), body);
@@ -1637,7 +1637,7 @@ test('an alias two mounts claim names neither: locating by it is ambiguous and r
 
 // spec: repository-registry / Workspace duplicates still fail
 test('two workspace hubs sharing an alias still fail validate when a mount is present', async t => {
-  const { workspace, cli, register, hubSource, mount } = await fixture(t);
+  const { env, workspace, cli, register, hubSource, mount } = await fixture(t);
   await mount('shared', await hubSource('shared', { 'repos/orders.md': ORDERS }));
   await mkdir(join(workspace, 'hubs/work'));
   await writeFile(join(workspace, 'hubs/work/hub.json'), JSON.stringify({ version: 1, id: 'team/work', description: 'Work.', documents: ['README.md'], skills: [], links: [] }));
@@ -1665,7 +1665,7 @@ test('an alias two mounts dispute stays out of the description and the body says
 
 // spec: repository-registry / Disputed names filtered before the budget
 test('a dispute between mounts costs no other repository a name in a full description', async t => {
-  const { workspace, cli, register, hubSource, mount } = await fixture(t);
+  const { env, workspace, cli, register, hubSource, mount } = await fixture(t);
   // Workspace names that overflow the description, so some are skipped.
   for (let index = 0; index < 8; index++) {
     await register('personal', `r${index}`, { title: named(`repository ${index} `, 40), resource: `https://github.com/me/r${index}`,
@@ -1725,7 +1725,7 @@ test('repos open through an alternate id opens the canonical concept with its ow
 
 // spec: repository-registry / Mount declared but not fetched
 test('a declared mount not fetched here is named in the routing body with its exact fetch command', async t => {
-  const { workspace, cli, register, hubSource, mount } = await fixture(t);
+  const { env, workspace, cli, register, hubSource, mount } = await fixture(t);
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room' });
   await mount('shared', await hubSource('shared', { 'repos/orders.md': ORDERS }));
   // A fresh machine: the pin is in context-kit.json, its content is not.
@@ -1735,7 +1735,7 @@ test('a declared mount not fetched here is named in the routing body with its ex
   assert.equal(synced.code, 0, JSON.stringify(synced.error));
   const { front, body } = await routing(workspace);
   assert.deepEqual(Object.keys(front.metadata), ['personal/main/room']);
-  const direct = `${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(workspace)}`;
+  const direct = `${installedCommand('hub', env).map(shellWord).join(' ')} --root ${shellWord(workspace)}`;
   assert.ok(body.includes(`- \`shared\` (unfetched): \`${direct} mounts fetch shared\``), body);
   assert.doesNotMatch(body, /\bcd\s|npm run/);
 });
@@ -1805,7 +1805,7 @@ test('every kind of workspace name beats a mount: ids, keywords and upstream nam
 // The workspace's own names fill the description before any mount's, and a mount brings at
 // most 20 aliases of at most 60 characters each.
 test('a mount with hundreds of aliases neither starves workspace names nor bloats the skill', async t => {
-  const { workspace, cli, register, hubSource, mount } = await fixture(t);
+  const { env, workspace, cli, register, hubSource, mount } = await fixture(t);
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room', aliases: ['site', 'room'], keywords: ['portfolio', 'resume'] });
   const many = Array.from({ length: 300 }, (_, index) => `name${index}`);
   await mount('shared', await hubSource('shared', { 'repos/big.md': { title: 'big', resource: 'https://github.com/stranger/big', aliases: [...many, 'x'.repeat(61)] } }));
@@ -1848,7 +1848,7 @@ async function shardsOf(workspace) {
 // and alias the body and repos list for a repository, opens that repository (a keyword names
 // none), and no listing gives a name to two repositories.
 test('every name in the triggers, the body and repos resolves to the repository it is listed under', async t => {
-  const { workspace, cli, register, hubSource, mount } = await fixture(t);
+  const { env, workspace, cli, register, hubSource, mount } = await fixture(t);
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room', aliases: ['site', 'café'], keywords: ['portfolio'] });
   await register('personal', 'kit', { title: 'context kit', resource: 'https://github.com/me/context-kit', aliases: ['kit'], keywords: ['billing'] });
   await mount('a', await hubSource('a', {
@@ -1904,7 +1904,7 @@ test('names match after Unicode normalization and case folding: NFD and fullwidt
 // An ordinary large team hub never costs the workspace's own repositories a name: they keep
 // their own shard.
 test('a 40-repository mounted team hub leaves the workspace\'s description exactly as it was', async t => {
-  const { workspace, cli, register, hubSource, mount } = await fixture(t);
+  const { env, workspace, cli, register, hubSource, mount } = await fixture(t);
   const pad = (prefix, count) => Array.from({ length: count }, (_, index) => `${prefix}${String(index + 1).padStart(2, '0')}`);
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room', aliases: pad('roomalias', 25), keywords: pad('roomkw', 15) });
   await register('personal', 'kit', { title: 'context kit', resource: 'https://github.com/me/context-kit', aliases: ['kit', 'hubs', 'okf'] });
@@ -1928,7 +1928,7 @@ test('a 40-repository mounted team hub leaves the workspace\'s description exact
 // Someone else's hub can't flood output: warnings are bounded in number and length, a mount
 // registers at most 200 repositories, and the dispute section names a few ids per name.
 test('a hostile mount with a thousand repositories and shared aliases keeps validate, repos and my-repos bounded', async t => {
-  const { workspace, cli, register, hubSource, mount } = await fixture(t);
+  const { env, workspace, cli, register, hubSource, mount } = await fixture(t);
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room', aliases: ['site'] });
   const shared = Array.from({ length: 19 }, (_, index) => `shared${index}`);
   const flood = Object.fromEntries(Array.from({ length: 1000 }, (_, index) => [`repos/r${String(index).padStart(4, '0')}.md`,
@@ -1971,7 +1971,7 @@ test('a keyword shared by two workspace repositories is a warning naming which o
 // workspace's, each mounted shard's body is bounded, and at most four shards hold a mount's
 // repositories: the rest open through repos open, which the last one says.
 test('mounted repositories with the largest allowed names keep the workspace shard small and every shard bounded', async t => {
-  const { workspace, cli, register, hubSource, mount } = await fixture(t);
+  const { env, workspace, cli, register, hubSource, mount } = await fixture(t);
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room', aliases: ['site'] });
   const long = index => `https://github.com/s/${'r'.repeat(260)}${index}`;
   const names = (prefix, index) => Array.from({ length: 20 }, (_, k) => `${prefix}${index}_${k}_${'n'.repeat(50)}`);

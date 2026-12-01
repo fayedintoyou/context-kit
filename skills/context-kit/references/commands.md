@@ -10,8 +10,9 @@ repos` works anywhere (see `repositories`).
 | CLI command | MCP tool | Does |
 |---|---|---|
 | `help [topic]` | `help` | Lists help topics, or shows one |
+| `version` | | This core's version and how it runs (`node` or `executable`); with `--root`, the workspace's core pin and the release it names |
 | `init <dir>` | | Creates a workspace (`--kit`, `--addons`) |
-| `setup <dir>` | | Creates, installs and installs into agents |
+| `setup <dir>` | | Creates, installs and installs into agents; from the executable, without npm (the release goes into the store) |
 | `setup --from <source> [<dir>]` | | Joins an existing workspace: clones it, installs its pinned core, `agents install`, then `repos setup` (`--clone`); again repairs it |
 | `agents install` / `agents status` / `agents uninstall` | | Manages agent installs and the `context-kit` launcher |
 | `addons` | `list_addons` | Available and enabled addons |

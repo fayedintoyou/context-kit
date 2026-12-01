@@ -6,7 +6,8 @@ import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BINARY, kitGuard, kitHub, nodeOnly } from './support/core.mjs';
+import { BINARY, installedCommand, kitGuard, kitHub, nodeOnly } from './support/core.mjs';
+import { dirname } from 'node:path';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -133,9 +134,10 @@ async function machine(t) {
   return { base, env, run, workspace, user: join(env.CLAUDE_CONFIG_DIR, 'settings.json') };
 }
 const quote = value => `'${value.replaceAll("'", `'\\''`)}'`;
-// The entry a core writes: the executable's names the workspace it belongs to.
+// The entry a core writes: the executable's names the workspace it belongs to, and the stored
+// executable under the machine's data directory (machine() puts it beside the workspaces).
 const entryFor = (core, root) => ({ matcher: 'Bash', hooks: [{ type: 'command', command: core === kit && BINARY
-  ? [kitGuard.file, ...kitGuard.args, '--root', root].map(quote).join(' ')
+  ? [...installedCommand('merge-guard', { XDG_DATA_HOME: join(dirname(root), 'data') }), '--root', root].map(quote).join(' ')
   : `${quote(process.execPath)} ${quote(join(core, 'bin/merge-guard.mjs'))}` }] });
 const guards = results => results.filter(item => item.kind === 'guard').map(item => [item.agent, item.action]);
 const json = async path => JSON.parse(await readFile(path, 'utf8'));

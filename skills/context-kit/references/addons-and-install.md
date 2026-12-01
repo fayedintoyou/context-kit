@@ -26,15 +26,21 @@ Workspace addons carry skills only, never code.
 ## Joining a workspace
 
 ```sh
-npx -y github:fayedintoyou/context-kit setup --from <git-source> [<directory>] [--clone a,b] [agents install options]
+context-kit setup --from <git-source> [<directory>] [--clone a,b] [agents install options]
 ```
 
 `setup --from` puts an existing workspace on this machine. It clones the source
-(by default into `~/<repository name>`), installs the core the workspace pins (`npm
-ci` when its lockfile is committed, else `npm install`; never the version running
-`setup`), runs that core's `agents install` with the options given, then `repos
-setup` with its defaults, cloning only what `--clone` names. The JSON result has
-`root`, `source`, `clone` (`cloned` or `reused`), `core` (the npm command), and the
+(by default into `~/<repository name>`) and installs the core the workspace pins, never
+the version running `setup`:
+
+- From the executable, the pinned release goes into the store (see "The executable").
+- With npx, it runs `npm ci` when the workspace's lockfile is committed, else `npm
+  install`.
+
+It then runs that core's `agents install` with the options given, then `repos setup`
+with its defaults, cloning only what `--clone` names. The JSON result has
+`root`, `source`, `clone` (`cloned` or `reused`), `core` (the stored executable's path,
+or the npm command), and the
 `agents` and `repos` results; check them for `failed`, `conflict`, `refused`,
 `edited`, `kept` or `skipped` items. A directory that already holds a clone of the same source (its `origin`
 matches by host/owner/name, as `repos` compares remotes) is reused, so running it
@@ -277,3 +283,28 @@ npm run agents -- uninstall [--agent claude,codex]
   (`test/manual-checks.md`).
 
 Restart the agent after installing or changing addons.
+
+## The executable
+
+The core also ships as one executable per platform (`context-kit-<os>-<arch>`, on GitHub
+releases with `SHA256SUMS`), so a machine needs no Node.js:
+
+- **What it runs as.** `context-kit mcp` is the MCP server, and `context-kit merge-guard`
+  the tripwire.
+- **Pins.** A workspace pins a release as `github:fayedintoyou/context-kit#v<version>` in
+  its `package.json`, which npm reads too. `version --root <workspace>` shows the pin and
+  the release it names. A pin to a commit names no release: the executable refuses it with
+  `CORE_UNRELEASED`, and that workspace stays on npm.
+- **The store.** `agents install` and `setup` run from the store, under your data
+  directory at `context-kit/versions/<owner>/<repo>/<version>/`:
+  - The executable copies itself there when it is the pinned release.
+  - Otherwise it downloads the release's asset and checks it against `SHA256SUMS`, failing
+    `CHECKSUM_MISMATCH` and installing nothing on a mismatch.
+
+  A stored version is never replaced. The launcher, MCP registrations, pull hooks and
+  tripwire name the stored executable, so the downloaded file can be deleted. Don't save
+  it as `~/.local/bin/context-kit`, which is the launcher's place.
+- **Upgrades.** Change the pin on a machine with Node (`npm install
+  context-kit@github:fayedintoyou/context-kit#v<new>`), commit and push. On every other
+  machine, pull, then run `context-kit agents install`: the launcher installs the new
+  release and runs its install. Nothing updates on its own.

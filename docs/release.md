@@ -1,0 +1,108 @@
+# Releases
+
+Context Kit ships as one executable per platform, built with `bun build --compile` by
+`scripts/build-binary.mjs`:
+
+- `context-kit-darwin-arm64`
+- `context-kit-darwin-x64`
+- `context-kit-linux-arm64`
+- `context-kit-linux-x64`
+- `context-kit-windows-x64.exe`
+
+The x64 builds use Bun's baseline builds, which run on CPUs without AVX2. The Linux builds
+need glibc: Alpine/musl isn't supported. They come with `SHA256SUMS`. A release is a
+`v<version>` tag of this repository. Workspaces pin it as
+`github:fayedintoyou/context-kit#v<version>`, which npm and the executable both install.
+
+## Cutting a release
+
+1. **Bump the version.** On a branch, set `version` in `package.json` to the new version.
+   Bump the version `SETUP.md` downloads in the same pull request. Land it with `pr land`.
+2. **Dry run.** Run the `release` workflow on main with `workflow_dispatch` (Actions →
+   release → Run workflow). It builds every target and runs the end-to-end suite against
+   the executables:
+   - the whole suite on Linux x64 and arm64, and on macOS arm64 and x64
+   - on Windows, the `windows` job's suites plus `executable.test.mjs`
+
+   It publishes nothing.
+3. **Tag.** Once the dry run is green, tag main's commit and push the tag:
+
+   ```sh
+   git tag v<version> <commit>
+   git push origin v<version>
+   ```
+
+   The workflow checks that the tag matches `package.json`, builds with `--release`, tests
+   again, and publishes:
+   - the five executables and `SHA256SUMS` as a GitHub **pre-release**
+   - build-provenance attestations, which `gh attestation verify <file> --repo
+     fayedintoyou/context-kit` checks
+4. **Promote.** After the release has been checked on real machines (macOS, the Raspberry
+   Pi, Windows), the owner promotes it:
+
+   ```sh
+   gh release edit v<version> --prerelease=false --latest
+   ```
+
+Never move or delete a published tag. Workspaces and stored executables are keyed by it,
+and the store never downloads a version it already holds. Fix a bad release with a new
+version.
+
+## Dev builds
+
+A build without `--release` is stamped `<version>-dev.<commit>`: every local build, and
+every pull-request build. Workspaces a dev build creates pin `#v<version>-dev.<commit>`,
+a tag that doesn't exist, so npm and other machines can't install them. `init` and `setup`
+from a dev build say so in a warning. Use dev builds for tests, not for real workspaces.
+
+## Upgrading a workspace
+
+A workspace's core changes only by a committed edit to its pin. On a machine with Node:
+
+```sh
+npm install context-kit@github:fayedintoyou/context-kit#v<new>
+npm run agents -- install
+git commit -am "Context Kit v<new>"
+```
+
+`npm install` also updates the `package-lock.json`. A workspace without a lockfile can be
+edited by hand. On every other machine, after `git pull`, run `context-kit agents
+install`. The launcher runs the old version, which installs the newly pinned release into
+the store and runs its install. Rerunning `setup --from` does the same.
+
+## Switching a machine between Node and the executable
+
+Both read the same tag pin.
+
+- **To the executable:** run the downloaded executable's `setup --from <workspace-url>
+  <existing clone>`, or `context-kit agents install` with an executable. That rewrites the
+  launcher, MCP registrations and pull hooks.
+- **Back to Node:** run `npm install` (or `npm ci`), then `npm run agents -- install`.
+
+In either direction, the other runtime's merge tripwire entry stays in Claude Code's
+settings, unrecorded. It still denies raw merges. Remove it by hand if you want, or run
+that runtime's `agents uninstall` before switching.
+
+## Trust
+
+`setup` and `agents install` from the executable download a release from
+`https://github.com/<owner>/<repo>/releases/download/v<version>/`, the repository the pin
+names. They check the platform's asset against the release's `SHA256SUMS` over HTTPS, and
+store it under `<data>/context-kit/versions/<owner>/<repo>/<version>/`. `<data>` is
+`$XDG_DATA_HOME/context-kit`, `%LOCALAPPDATA%\context-kit` on Windows, or
+`~/.local/share/context-kit`. A stored version is never replaced.
+`CONTEXT_KIT_RELEASE_URL` points downloads at a mirror (tests use a local server).
+
+This catches corrupted, truncated and wrong downloads. It doesn't catch a compromised
+release, which could replace both files. Two things narrow that:
+
+- the provenance attestations
+- GitHub's immutable releases, an owner setting (Settings → General → Releases), which
+  stops a published release's assets and tag from changing
+
+Deferred:
+
+- pinning each platform's digest in the workspace
+- a command that prunes old stored versions and core directories (about 100 MB and 3 MB
+  each)
+- a command that rewrites a workspace's pin without npm

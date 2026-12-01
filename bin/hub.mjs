@@ -5,9 +5,12 @@ import { execute } from '../lib/operations.mjs';
 import { resolve } from 'node:path';
 import { parseArgs } from '../lib/arguments.mjs';
 import { fail, errorData } from '../lib/files.mjs';
+import { BINARY, KIT_ROOT, VERSION } from '../lib/runtime.mjs';
+import { installTarget, runStored, runningAs, workspacePin } from '../lib/core.mjs';
 
 const help = `Usage: context-kit [--root <directory>] <command>        (context-kit help for topics)
   help [topic]
+  version   (this core's version and how it runs; with --root, the workspace's core pin)
   init <new-directory> [--kit <npm-spec>] [--addons a,b|none]
   setup <new-directory> [--kit <npm-spec>] [--addons a,b|none] [agents install options]
   setup --from <git-source> [<directory>] [--clone a,b] [agents install options]   (join an existing workspace; again repairs it)
@@ -49,6 +52,8 @@ try {
   else {
     const [command, ...args] = positional;
     let result;
+    // The exit code of the stored executable an install was handed to; its output is already out.
+    let relayed;
     const list = value => value === undefined ? undefined : value === 'none' ? [] : value.split(',').map(item => item.trim()).filter(Boolean);
     const installFlags = ['--agent', '--scope', '--project', '--name', '--link', '--force', '--adopt', '--allow-write', '--global-mcp', '--global-rule', '--no-global-rule'];
     const installOptions = () => ({ agents: list(options['--agent']), scope: options['--scope'], project: options['--project'], name: options['--name'],
@@ -74,7 +79,12 @@ try {
       }
     } else if (command === 'agents') {
       const root = (await selectRoot(options['--root'] || process.env.CONTEXT_KIT_ROOT)).root;
-      if (args[0] === 'install' && args.length === 1) result = await installAgents(root, installOptions());
+      if (args[0] === 'install' && args.length === 1) {
+        // From the executable, the install runs from the store, as the release the workspace pins.
+        const target = BINARY ? await installTarget(root) : null;
+        if (target && !runningAs(target.path)) relayed = await runStored(target.path, process.argv.slice(2));
+        else result = await installAgents(root, installOptions());
+      }
       else if (args[0] === 'status' && args.length === 1) result = await agentStatus(root);
       else if (args[0] === 'uninstall' && args.length === 1) result = await uninstallAgents(root, installOptions());
       else fail('INVALID_INPUT', help);
@@ -117,7 +127,12 @@ try {
       if (options['--budget'] !== undefined && !/^[0-9]+$/.test(options['--budget'])) fail('INVALID_INPUT', '--budget takes a whole number of bytes');
       if (options['--check-mcp'] && !repoOpen && !repoPack) fail('INVALID_INPUT', '--check-mcp applies only to repos open and repos pack');
       const role = { ...(options['--role'] === undefined ? {} : { role: options['--role'] }), ...(options['--check-mcp'] ? { checkMcp: true } : {}) };
-      if (command === 'mounts') {
+      if (command === 'version') {
+        if (args.length) fail('INVALID_INPUT', help);
+        const pin = selection.explicit ? await workspacePin(selection.root) : null;
+        result = { version: VERSION, runtime: BINARY ? 'executable' : 'node', ...(BINARY ? { executable: process.execPath } : { core: KIT_ROOT.replace(/[\\/]+$/, '') }),
+          ...(pin ? { pin: pin.spec, release: pin.release?.version ?? 'unreleased' } : {}) };
+      } else if (command === 'mounts') {
         if (args.length === 0) result = await execute(selection, 'list_mounts');
         else if (mountAdd && args.length === 3) result = await execute(selection, 'add_mount', { name: args[1], source: args[2],
           ...(options['--ref'] ? { ref: options['--ref'] } : {}), ...(options['--path'] ? { path: options['--path'] } : {}) });
@@ -216,10 +231,13 @@ try {
         }
       }
     }
-    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-    // maps check --strict fails on warnings too; the report itself is the same.
-    const strictWarnings = command === 'maps' && options['--strict'] && result.maps?.some(map => map.warnings.length);
-    if (result.valid === false || strictWarnings || (command === 'mounts' && result.failed?.length) || ['structurally_invalid', 'no_canonical_specs'].includes(result.status)) process.exitCode = 1;
+    if (relayed !== undefined) process.exitCode = relayed;
+    else {
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      // maps check --strict fails on warnings too; the report itself is the same.
+      const strictWarnings = command === 'maps' && options['--strict'] && result.maps?.some(map => map.warnings.length);
+      if (result.valid === false || strictWarnings || (command === 'mounts' && result.failed?.length) || ['structurally_invalid', 'no_canonical_specs'].includes(result.status)) process.exitCode = 1;
+    }
   }
 } catch (error) {
   process.stderr.write(JSON.stringify({ error: errorData(error) }) + '\n');

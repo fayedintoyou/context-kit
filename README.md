@@ -46,18 +46,28 @@ Setting up a machine with a coding agent? Point it at [SETUP.md](SETUP.md): step
 step, it joins your existing workspace or creates one, on macOS, Linux or Windows.
 
 Context Kit is a core plus optional addons, installed into your agents from your
-own workspace (an instance of this core, usually a private repository):
+own workspace (an instance of this core, usually a private repository). It ships as
+one executable per platform (macOS, Linux and Windows; see [Releases](docs/release.md)),
+so a machine needs no Node.js: download `context-kit-<os>-<arch>` from a release, check
+it against `SHA256SUMS`, and run it:
 
 ```sh
-npx -y github:fayedintoyou/context-kit setup ~/context --addons reflect,review --agent claude,codex
+./context-kit setup ~/context --addons reflect,review --agent claude,codex
+```
+
+With Node.js 22 or newer, `npx` does the same:
+
+```sh
+npx -y github:fayedintoyou/context-kit#v0.2.0 setup ~/context --addons reflect,review --agent claude,codex
 ```
 
 On another machine, `setup --from <workspace-git-url>` joins that workspace instead:
 it clones it, installs the core it pins, installs it into your agents and records
 this machine's checkouts of its repositories. Running it again repairs the install.
 
-`setup` creates the workspace pinned to a core commit, runs `npm install`, and
-installs it into Claude Code and Codex: the enabled addons' skills are installed
+`setup` creates the workspace pinned to the core's release. The executable puts
+itself in its store, and npx runs `npm install`. Then it installs the core into Claude
+Code and Codex: the enabled addons' skills are installed
 where those agents read them, and one MCP server for the workspace is registered
 through each agent's own CLI.
 

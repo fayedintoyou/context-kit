@@ -1,0 +1,117 @@
+name: release
+
+# Builds the single executable for every target, runs the end-to-end suite against the
+# builds, and on a v* tag publishes them with SHA256SUMS as a GitHub pre-release
+# (docs/release.md). A pull request that touches this workflow or the build is its dry run:
+# GitHub only dispatches a workflow that is already on the default branch.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/build-binary.mjs
+      - .bun-version
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPENSPEC_TELEMETRY: '0'
+  DO_NOT_TRACK: '1'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: The tag names package.json's version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json ($version)" >&2
+            exit 1
+          fi
+      - run: npm ci
+      # Tags build releases; a dry run builds what a release would be, stamped as a dev build.
+      - run: node scripts/build-binary.mjs --target all ${{ startsWith(github.ref, 'refs/tags/') && '--release' || '' }}
+      - run: cd dist && sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: executables
+          path: dist/
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, asset: context-kit-linux-x64 }
+          - { runner: ubuntu-24.04-arm, asset: context-kit-linux-arm64 }
+          - { runner: macos-latest, asset: context-kit-darwin-arm64 }
+          - { runner: macos-15-intel, asset: context-kit-darwin-x64 }
+          - { runner: windows-latest, asset: context-kit-windows-x64.exe, windows: true }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - if: matrix.windows
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: executables
+          path: dist
+      # Artifacts lose the executable bit.
+      - if: ${{ !matrix.windows }}
+        run: chmod +x dist/context-kit-*
+      - if: ${{ !matrix.windows }}
+        run: npm test
+        env:
+          CONTEXT_KIT_TEST_BINARY: dist/${{ matrix.asset }}
+      # The rest of the suite has never run on Windows (docs/testing.md, "Windows").
+      - if: matrix.windows
+        run: node --test --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/instance.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs test/e2e/executable.test.mjs
+        env:
+          CONTEXT_KIT_TEST_BINARY: dist/${{ matrix.asset }}
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: executables
+          path: dist
+      - run: cd dist && sha256sum -c SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/context-kit-*
+      # Always a pre-release: promoting it is the owner's step (docs/release.md).
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$GITHUB_REF_NAME" --notes "Single executables for macOS, Linux and Windows with SHA256SUMS. See SETUP.md."
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -59,7 +59,7 @@
 
 ## 2. Pinned releases (slice `pinned-release`)
 
-- [ ] 2.1 Add `lib/core.mjs`, which:
+- [x] 2.1 Add `lib/core.mjs`, which:
   - reads a pin (`github:` and `git+https://github.com/` forms with `#v<semver>`)
   - maps it to a release (owner, repo, version)
   - gives the platform asset name
@@ -73,7 +73,7 @@
   linked to `Version under Node`, `Node init at a release tag` and `Node setup from an
   installed release`. The last uses a copy of the kit without `.git`, whose repository
   is a local bare repository holding the tag.
-- [ ] 2.2 Implement the store at `versions/<owner>/<repo>/<version>/`:
+- [x] 2.2 Implement the store at `versions/<owner>/<repo>/<version>/`:
   - a copy (a clone where possible) of the running file
   - downloads verified against `SHA256SUMS`
   - `CONTEXT_KIT_RELEASE_URL`
@@ -85,7 +85,7 @@
   Verify with `test/e2e/executable.test.mjs`, linked to `core-executable / Pinned release
   downloaded` and `Checksum mismatch`. It uses a local HTTP release server that serves
   the test executable as `v9.9.9` and counts requests.
-- [ ] 2.3 Make `agents install` in the executable run from the store:
+- [x] 2.3 Make `agents install` in the executable run from the store:
   - an unreleased pin fails `CORE_UNRELEASED` before writing
   - otherwise it stores the target (the pinned release, or its own release when there is
     no pin) and delegates to it with `CONTEXT_KIT_DELEGATED=1`, relaying output and exit
@@ -94,7 +94,7 @@
   Move test expectations onto `storedCore(env)`. Verify with
   `test/e2e/executable.test.mjs` linked to `core-executable / Install from a download`
   and `Pinned to a commit`, and with the whole suite against the executable.
-- [ ] 2.4 Make `setup <dir>` and `setup --from` in the executable install the pin into the
+- [x] 2.4 Make `setup <dir>` and `setup --from` in the executable install the pin into the
   store and run the stored executable, with no npm, reporting `core` as its path.
   `setup --from` of a commit-pinned workspace keeps the clone and fails
   `CORE_UNRELEASED`. In the executable, `init`'s `next` names the running executable,
@@ -122,7 +122,7 @@
   - deferred work: digest pinning, pruning, and a pin-rewriting command
 
   Verify with a green `release.yml` run on the slice's pull request.
-- [ ] 2.6 Bump `package.json` to `0.2.0`. Rewrite `SETUP.md` for the executable:
+- [x] 2.6 Bump `package.json` to `0.2.0`. Rewrite `SETUP.md` for the executable:
   - prerequisites
   - per-OS download and checksum commands
   - the launcher in place of `npm run` in steps 4, 6 and 8

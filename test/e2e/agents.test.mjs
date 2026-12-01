@@ -90,7 +90,7 @@ const byAction = results => Object.fromEntries(results.map(item => [`${item.agen
 
 // spec: agent-installation / Install for Claude Code and Codex
 test('install puts enabled skills and the MCP server into both agents', async t => {
-  const { base, workspace, calls, agents } = await fixture(t);
+  const { base, env, workspace, calls, agents } = await fixture(t);
   const installed = await agents('install');
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
   for (const [dir, agent] of [[join(base, 'claude/skills'), 'claude'], [join(base, 'home/.agents/skills'), 'codex']]) {
@@ -104,7 +104,7 @@ test('install puts enabled skills and the MCP server into both agents', async t 
   assert.match(await readFile(join(base, 'home/.agents/skills/reflect/references/synthesizer.md'), 'utf8'), /^# Reflect: synthesizer/);
 
   const adds = (await calls()).filter(call => call.args.includes('add'));
-  const server = [...installedCommand('mcp'), '--root', workspace, '--no-skill-prompts'];
+  const server = [...installedCommand('mcp', env), '--root', workspace, '--no-skill-prompts'];
   assert.deepEqual(adds.map(call => [call.agent, call.args]), [
     ['claude', ['mcp', 'add', '-s', 'user', 'context-workspace', '--', ...server]],
     ['codex', ['mcp', 'add', 'context-workspace', '--', ...server]]]);
@@ -275,7 +275,7 @@ test('Copilot CLI and Cursor register through their config files without their e
 
 // spec: agent-installation / Harness CLIs as shims
 test('on Windows, claude.exe and a codex .cmd shim are found through PATHEXT and get the registration arguments exactly', windowsOnly, async t => {
-  const { base, run, calls } = await fixture(t, { agents: [] });
+  const { base, env, run, calls } = await fixture(t, { agents: [] });
   // A directory whose path cmd would split or run: a space, an ampersand, parentheses, ^ and !.
   const tools = join(base, 'cli & (tools) ^!');
   await mkdir(tools);
@@ -294,7 +294,7 @@ test('on Windows, claude.exe and a codex .cmd shim are found through PATHEXT and
   const extra = { PATH: searchPath(tools), NODE_OPTIONS: `--require ${JSON.stringify(preload)}` };
   const installed = await run(['--root', workspace, 'agents', 'install'], extra);
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
-  const server = [...installedCommand('mcp'), '--root', workspace, '--no-skill-prompts'];
+  const server = [...installedCommand('mcp', env), '--root', workspace, '--no-skill-prompts'];
   assert.deepEqual((await calls()).filter(call => call.args.includes('add')).map(call => [call.agent, call.args]), [
     ['claude', ['mcp', 'add', '-s', 'user', 'my-context-ws', '--', ...server]],
     ['codex', ['mcp', 'add', 'my-context-ws', '--', ...server]]]);
@@ -1248,7 +1248,7 @@ test('install never overwrites a context-kit it did not write, nor writes throug
   // The skill must not send agents to someone else's context-kit; it names the core directly.
   const body = await routingBody(join(base, 'claude/skills/my-repos'));
   assert.ok(!body.includes(`${shellWord(launcher)} `) && !body.includes('`context-kit '), body);
-  assert.ok(body.includes(`${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(workspace)} repos`), body);
+  assert.ok(body.includes(`${installedCommand('hub', env).map(shellWord).join(' ')} --root ${shellWord(workspace)} repos`), body);
   assert.doesNotMatch(body, /\bcd\s/);
   assert.equal(launcherItem((await agents('status')).json.items)?.name, WINDOWS ? 'context-kit.cmd' : undefined);
   await agents('uninstall');
@@ -1884,7 +1884,7 @@ test('the opt-in follows CLAUDE_CONFIG_DIR: the old rule goes, the new directory
 const HARNESSES = ['claude', 'codex', 'gemini', 'copilot', 'cursor'];
 const copilotConfig = env => join(env.COPILOT_HOME, 'mcp-config.json');
 const cursorConfig = env => join(env.HOME, '.cursor/mcp.json');
-const serverCommand = workspace => [...installedCommand('mcp'), '--root', workspace, '--no-skill-prompts'];
+const serverCommand = (workspace, env) => [...installedCommand('mcp', env), '--root', workspace, '--no-skill-prompts'];
 // What a directory holds besides previous versions of its config file.
 const PREVIOUS = /^\..+\.context-kit-\d+-\d+-[pv][0-9a-f]{16}$/;
 const previous = async dir => (await readdir(dir)).filter(name => PREVIOUS.test(name));
@@ -1918,7 +1918,7 @@ test('--agent all installs skills and an MCP registration for every harness, and
     assert.deepEqual(status.filter(item => item.agent === agent && item.kind === 'mcp').map(item => item.state), ['installed'], agent);
   }
   const gemini = JSON.parse(await readFile(join(env.HOME, '.gemini/settings.json'), 'utf8'));
-  assert.deepEqual(gemini.mcpServers['context-workspace'], { command: serverCommand(workspace)[0], args: serverCommand(workspace).slice(1) });
+  assert.deepEqual(gemini.mcpServers['context-workspace'], { command: serverCommand(workspace, env)[0], args: serverCommand(workspace, env).slice(1) });
 
   const removed = await agents('uninstall');
   assert.equal(removed.code, 0, JSON.stringify(removed.error));
@@ -1960,7 +1960,7 @@ test('Gemini CLI registers the server through gemini mcp add and remove at user 
   const { env, workspace, calls, agents } = await fixture(t, { agents: ['gemini'] });
   const installed = await agents('install', '--agent', 'gemini');
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
-  const [node, ...rest] = serverCommand(workspace);
+  const [node, ...rest] = serverCommand(workspace, env);
   assert.deepEqual((await calls()).map(call => call.args), [
     ['mcp', 'remove', '-s', 'user', 'context-workspace'],
     ['mcp', 'add', '-s', 'user', 'context-workspace', node, '--', ...rest]]);
@@ -1990,7 +1990,7 @@ test('Copilot CLI and Cursor config files gain one entry in their shape, and uni
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
   assert.deepEqual(installed.json.results.filter(item => item.kind === 'mcp').map(item => [item.agent, item.action, item.path]),
     [['copilot', 'installed', copilotConfig(env)], ['cursor', 'installed', cursorConfig(env)]]);
-  const [node, ...args] = serverCommand(workspace);
+  const [node, ...args] = serverCommand(workspace, env);
   const copilot = JSON.parse(await readFile(copilotConfig(env), 'utf8'));
   assert.deepEqual(copilot, { mcpServers: { notes: JSON.parse(copilotBefore).mcpServers.notes, 'context-workspace': { type: 'local', command: node, args, tools: ['*'] } }, theme: 'dark' });
   const cursor = JSON.parse(await readFile(cursorConfig(env), 'utf8'));
@@ -2044,7 +2044,7 @@ test('a commented Copilot config and an invalid Cursor config are refused untouc
     [['copilot', 'refused', 'CONFIG_MALFORMED', copilotConfig(env)], ['cursor', 'refused', 'CONFIG_MALFORMED', cursorConfig(env)]]);
   for (const item of mcp) {
     assert.ok(item.reason.startsWith(`${item.path} is not plain JSON`), item.reason);
-    assert.equal(item.entry.command, installedCommand('mcp')[0], 'the entry to add by hand');
+    assert.equal(item.entry.command, installedCommand('mcp', env)[0], 'the entry to add by hand');
   }
   assert.equal(await readFile(copilotConfig(env), 'utf8'), copilotBefore);
   assert.equal(await readFile(cursorConfig(env), 'utf8'), cursorBefore);

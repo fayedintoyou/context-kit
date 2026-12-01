@@ -2,8 +2,10 @@
 // CONTEXT_KIT_TEST_BINARY names one, the single executable built from it
 // (scripts/build-binary.mjs). Each entry point is `{ file, args }`, spread into a spawn:
 // `exec(kitHub.file, [...kitHub.args, '--root', root, 'list'])`.
-import { realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const kit = fileURLToPath(new URL('../../../', import.meta.url));
@@ -17,10 +19,20 @@ export const kitHub = entry('hub');
 export const kitMcp = entry('mcp');
 export const kitGuard = entry('merge-guard');
 
-// The command `agents install` writes for an entry point, as argv: the core that ran it.
-export const installedCommand = name => {
+// The executable's version, as it reports it.
+export const VERSION = BINARY ? JSON.parse(execFileSync(BINARY, ['version'], { encoding: 'utf8' })).version : null;
+// Where the executable stores its own release for a machine with this environment.
+export const storedCore = env => join(
+  env.XDG_DATA_HOME && isAbsolute(env.XDG_DATA_HOME) ? join(env.XDG_DATA_HOME, 'context-kit')
+    : process.platform === 'win32' && env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'context-kit') : join(env.HOME || homedir(), '.local', 'share', 'context-kit'),
+  'versions', 'fayedintoyou', 'context-kit', VERSION, process.platform === 'win32' ? 'context-kit.exe' : 'context-kit');
+
+// The command the core writes for an entry point, as argv: this checkout's script under Node;
+// from the executable, the stored executable of the workspace's release on the machine whose
+// environment is given, once an install has put it there, and the executable under test until then.
+export const installedCommand = (name, env) => {
   const { file, args } = entry(name);
-  return [file, ...args];
+  return [BINARY && env && existsSync(storedCore(env)) ? storedCore(env) : file, ...args];
 };
 
 // `{ skip }` for a test that needs Node itself (a preload, Node flags, the npm install path);
