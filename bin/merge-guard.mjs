@@ -127,7 +127,9 @@ export function decide(payload) {
     : null;
 }
 
-if (process.argv[1]?.endsWith('merge-guard.mjs')) {
+// The hook itself: the payload on stdin, a decision on stdout. Run as this script, or by the
+// executable as `context-kit merge-guard`.
+export async function runGuard() {
   const chunks = [];
   try {
     for await (const chunk of process.stdin) chunks.push(chunk);
@@ -138,3 +140,4 @@ if (process.argv[1]?.endsWith('merge-guard.mjs')) {
   }
   process.exitCode = 0;
 }
+if (process.argv[1]?.endsWith('merge-guard.mjs')) await runGuard();

@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, writeFile, rm, realpath, symlink, chmod } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { kitHub } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = fileURLToPath(new URL('../../', import.meta.url));
@@ -83,7 +84,7 @@ async function fixture(t, { unplanned = false, plain = false, gh = false } = {})
     catch (error) { return { code: error.code, stdout: error.stdout, stderr: error.stderr }; }
   };
   const cli = async (...args) => {
-    try { return JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', root, ...args], { env })).stdout); }
+    try { return JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', root, ...args], { env })).stdout); }
     catch (error) { return JSON.parse(error.stderr || error.stdout); }
   };
   return { base, root, env, git, gitIn, link, land, detachedClone, check, cli, pulls };

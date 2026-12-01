@@ -10,6 +10,7 @@ import { parse as parseYaml } from 'yaml';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { WINDOWS, basics, environment, fileUrl, literal, posixOnly, posixShell, searchPath, shellWord, systemPath, writable } from './support/platform.mjs';
+import { installedCommand, kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -27,7 +28,7 @@ async function fixture(t, ...initArgs) {
   await mkdir(env.HOME);
   const workspace = join(base, 'workspace');
   const run = async (...args) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env })).stdout) }; }
     catch (error) { return { code: error.code, error: JSON.parse(error.stderr).error }; }
   };
   assert.equal((await run('init', workspace, ...initArgs)).code, 0);
@@ -42,7 +43,7 @@ async function fixture(t, ...initArgs) {
   };
   // The CLI with stdin piped from input (never a terminal), for setup's prompts.
   const cliInput = (input, ...args) => new Promise((done, failed) => {
-    const child = spawn(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, ...args], { env });
+    const child = spawn(kitHub.file, [...kitHub.args, '--root', workspace, ...args], { env });
     let stdout = '', stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
@@ -173,7 +174,7 @@ test('a copy of the workspace on another machine starts with every repository mi
   // What another machine gets from git: everything but the untracked state.
   const elsewhere = join(base, 'elsewhere');
   await cp(workspace, elsewhere, { recursive: true, filter: source => !/[\\/]\.state(?:[\\/]|$)/.test(source) });
-  const fresh = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', elsewhere, 'repos'])).stdout);
+  const fresh = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', elsewhere, 'repos'])).stdout);
   assert.deepEqual(fresh.repositories.map(item => [item.id, item.path, item.status]), [['personal/main/room', null, 'missing']]);
   assert.ok(!(await readFile(join(workspace, 'hubs/personal/room.md'), 'utf8')).includes(base), 'no local path in the hub');
 });
@@ -499,7 +500,7 @@ test('repos setup --ask locates and clones what the answers say, then refreshes 
   const claude = join(base, 'claude');
   const bin = join(base, 'bin');
   await mkdir(bin);
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude'],
+  await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'agents', 'install', '--agent', 'claude'],
     { env: { ...basics, HOME: env.HOME, CLAUDE_CONFIG_DIR: claude, PATH: searchPath(bin) } });
   // Prompts come in id order: garden, then the room.
   const setup = await cliInput(`clone\n${room}\n`, 'repos', 'setup', '--ask');
@@ -568,15 +569,15 @@ test('the routing skill tells agents to read each repository\'s instructions bef
   assert.ok(section.length < text.length, 'has a before-changing section');
   assert.match(section, /`AGENTS\.md` \(or `CLAUDE\.md`\)/);
   // Through the core by path until a launcher is installed: no change of directory either way.
-  const read = `${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(workspace)} read personal/main`;
+  const read = `${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(workspace)} read personal/main`;
   assert.ok(section.includes(`- the room: \`${read} room\``), section);
   assert.ok(section.includes(`- the kit: \`${read} kit\``), section);
   assert.doesNotMatch(text, /\bcd\s|npm run/);
 });
 
 // Installs for Claude Code alone on this isolated machine; no agent CLIs, so MCP is skipped.
-const installFor = async ({ base, env, workspace }, args = [], extra = {}) => JSON.parse((await exec(process.execPath,
-  [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude', ...args],
+const installFor = async ({ base, env, workspace }, args = [], extra = {}) => JSON.parse((await exec(kitHub.file,
+  [...kitHub.args, '--root', workspace, 'agents', 'install', '--agent', 'claude', ...args],
   { env: environment(basics, { HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: systemPath() }, extra) })).stdout);
 
 // spec: repository-registry / Body names the server and the launcher
@@ -602,7 +603,7 @@ test('the routing body names the MCP server\'s resolve tool and the launcher com
   ({ body } = await agentSkill(join(base, 'claude/skills/my-repos')));
   assert.ok(body.includes('`context-home` MCP server, or run\n' + `\`${launcher} repos open <repo>\``), body);
   // Status renders with the recorded server name and launcher, so the copy is current.
-  const status = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'status'],
+  const status = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'agents', 'status'],
     { env: { ...basics, HOME: context.env.HOME, XDG_BIN_HOME: bin, PATH: systemPath() } })).stdout);
   assert.deepEqual(status.items.filter(item => item.name === 'my-repos').map(item => item.state), ['installed']);
 });
@@ -612,7 +613,7 @@ test('without this workspace\'s launcher in place, the routing body runs the cor
   const context = await fixture(t);
   const { base, env, workspace, cli, register } = context;
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room' });
-  const direct = `${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(workspace)}`;
+  const direct = `${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(workspace)}`;
   const body = async () => (await agentSkill(join(workspace, '.state/generated/my-repos'))).body;
   const runs = async text => {
     const command = text.match(/or run\n`([^`]+)`/)[1].replace('<repo>', "'the room'");
@@ -722,7 +723,7 @@ test('keywords reach the installed description on install and after sync', async
   const { base, env, workspace, cli, register } = await fixture(t);
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room', aliases: ['room'], keywords: ['personal site', 'portfolio'] });
   const installEnv = { ...basics, HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: systemPath() };
-  const installed = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude'], { env: installEnv })).stdout);
+  const installed = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'agents', 'install', '--agent', 'claude'], { env: installEnv })).stdout);
   assert.deepEqual(installed.skipped, {});
   const installedSkill = join(base, 'claude/skills/my-repos');
   let { front } = await agentSkill(installedSkill);
@@ -832,7 +833,7 @@ test('repos add refuses a title, default title or alias over its bound and write
   assert.match(refused[2].error.message, /defaults to the upstream's name.*--title/);
   for (const file of ['room.md', 'long.md']) await assert.rejects(readFile(join(workspace, 'hubs/personal', file)), { code: 'ENOENT' });
   const client = new Client({ name: 'bounds', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const tool = await client.callTool({ name: 'add_repo', arguments: { id: 'personal/main', upstream: 'https://github.com/me/room', aliases: ['🌊'.repeat(61)] } });
   assert.equal(tool.isError, true);
@@ -945,7 +946,7 @@ test('MCP lists repositories read-only and offers no locate or clone tool', asyn
   const path = await checkout(join(base, 'room'), { origin: 'https://github.com/me/room' });
   await cli('repos', 'locate', 'room', path);
   const client = new Client({ name: 'repos-test', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const tools = (await client.listTools()).tools;
   assert.equal(tools.find(tool => tool.name === 'list_repos').annotations.readOnlyHint, true);
@@ -962,12 +963,12 @@ test('repositories work in a core-only workspace', async t => {
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room' });
   assert.equal((await cli('repos')).json.repositories.length, 1);
   const client = new Client({ name: 'repos-core', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env, stderr: 'pipe' }));
   t.after(() => client.close());
   assert.equal((await client.callTool({ name: 'list_repos', arguments: {} })).structuredContent.repositories.length, 1);
   const bin = join(base, 'bin');
   await mkdir(bin);
-  const installed = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude'],
+  const installed = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'agents', 'install', '--agent', 'claude'],
     { env: { ...basics, HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: searchPath(bin) } })).stdout);
   assert.deepEqual(installed.results.filter(item => item.kind === 'skill').map(item => item.name), ['context-kit', 'my-repos']);
 });
@@ -1027,7 +1028,7 @@ test('an agent registers a repository over MCP only when writes are allowed', as
   const { env, workspace } = await fixture(t);
   const connect = async (...flags) => {
     const client = new Client({ name: 'repo-agent', version: '2.0.0' });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace, ...flags], env, stderr: 'pipe' }));
+    await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, ...flags], env, stderr: 'pipe' }));
     t.after(() => client.close());
     return client;
   };
@@ -1064,7 +1065,7 @@ function noSecrets(secrets, entries) {
 }
 // The CLI's raw stdout and stderr, whatever its exit code.
 async function rawCli(env, workspace, ...args) {
-  try { const { stdout, stderr } = await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, ...args], { env }); return { code: 0, stdout, stderr }; }
+  try { const { stdout, stderr } = await exec(kitHub.file, [...kitHub.args, '--root', workspace, ...args], { env }); return { code: 0, stdout, stderr }; }
   catch (error) { return { code: error.code, stdout: error.stdout, stderr: error.stderr }; }
 }
 const TOKEN = 'ghp_' + 'Fake9Secret8Token7Value6For5Tests4321';
@@ -1094,7 +1095,7 @@ test('repos add --path stores a token-carrying origin only in its clean form, ev
 test('add_repo over MCP stores the clean form of an upstream holding a token', async t => {
   const { env, workspace } = await fixture(t);
   const client = new Client({ name: 'repo-agent', version: '2.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const added = await client.callTool({ name: 'add_repo', arguments: { id: 'personal/main', upstream: `https://${TOKEN}@GitHub.com/Me/Garden?private_token=${TOKEN}` } });
   assert.equal(added.isError, undefined, JSON.stringify(added.content));
@@ -1162,7 +1163,7 @@ test('repos, list_repos and the routing skill show a hand-written resource only 
   const skill = await readFile(join(workspace, '.state/generated/my-repos/SKILL.md'), 'utf8');
   assert.ok(skill.includes(`${clean} (missing on this machine)`), skill);
   const client = new Client({ name: 'repos-test', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const mcp = await client.callTool({ name: 'list_repos', arguments: {} });
   assert.deepEqual(mcp.structuredContent.repositories.map(item => item.upstream), [clean]);
@@ -1237,7 +1238,7 @@ test('validate suggests the clean form for an HTTPS resource with a plain userna
 
 // `repos which` run from a directory (the CLI's working directory), with exit status and JSON.
 async function whichFrom({ env, workspace }, cwd, ...args) {
-  try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'repos', 'which', ...args], { env, cwd })).stdout) }; }
+  try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'repos', 'which', ...args], { env, cwd })).stdout) }; }
   catch (error) { return { code: error.code, error: JSON.parse(error.stderr).error }; }
 }
 const room = { title: 'the room', resource: 'https://github.com/me/room' };
@@ -1403,7 +1404,7 @@ test('which_repo over stdio returns what repos which returns, and wants an absol
   await f.cli('repos', 'locate', 'room', top);
   await mkdir(join(top, 'src/lib'), { recursive: true });
   const client = new Client({ name: 'repos-which', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', f.workspace], env: f.env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', f.workspace], env: f.env, stderr: 'pipe' }));
   t.after(() => client.close());
   const tool = (await client.listTools()).tools.find(item => item.name === 'which_repo');
   assert.equal(tool?.annotations.readOnlyHint, true);
@@ -1441,7 +1442,7 @@ test('repos which and repos sync from a linked workspace\'s post-merge hook, whe
   const out = join(f.base, 'hook');
   await mkdir(out);
   const quote = value => `'${value.replaceAll("'", `'\\''`)}'`;
-  const hub = `${quote(process.execPath)} ${quote(join(kit, 'bin/hub.mjs'))} --root ${quote(linked)}`;
+  const hub = `${installedCommand('hub').map(quote).join(' ')} --root ${quote(linked)}`;
   await writeFile(join(f.workspace, '.git/hooks/post-merge'), `#!/bin/sh\nenv > ${quote(join(out, 'env'))}\n` +
     `${hub} repos which ${quote(join(top, 'a/b'))} > ${quote(join(out, 'which'))} 2>&1\n` +
     `(cd ${quote(join(top, 'a'))} && ${hub} repos which) > ${quote(join(out, 'which-here'))} 2>&1\n` +
@@ -1468,7 +1469,7 @@ test('repos which and repos sync from a linked workspace\'s post-merge hook, whe
   // Location and config injection from the environment are ignored as well.
   const injected = { ...f.env, GIT_DIR: join(f.workspace, '.git'), GIT_WORK_TREE: f.workspace, GIT_INDEX_FILE: join(f.workspace, '.git/index'),
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'remote.origin.url', GIT_CONFIG_VALUE_0: remote, GIT_CONFIG_PARAMETERS: `'remote.origin.url'='${remote}'` };
-  const direct = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', linked, 'repos', 'which', join(top, 'a/b')], { env: injected })).stdout);
+  const direct = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', linked, 'repos', 'which', join(top, 'a/b')], { env: injected })).stdout);
   assert.equal(direct.repository?.id, 'personal/main/room');
   assert.equal(direct.checkout, top);
 });
@@ -1485,7 +1486,7 @@ test('repos clone keeps the user\'s git config file (insteadOf, credential helpe
   const env = { ...f.env, GIT_CONFIG_GLOBAL: config, GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other,
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.file:///nowhere.insteadOf', GIT_CONFIG_VALUE_0: 'https://github.com/me/garden' };
   const destination = join(f.base, 'code/garden');
-  const cloned = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', f.workspace, 'repos', 'clone', 'garden', destination], { env })).stdout);
+  const cloned = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', f.workspace, 'repos', 'clone', 'garden', destination], { env })).stdout);
   assert.equal(cloned.repository.status, 'located');
   // A clone checks text out with this machine's line endings (CRLF under Git for Windows' autocrlf).
   assert.equal((await readFile(join(destination, 'README.md'), 'utf8')).replace(/\r\n/g, '\n'), 'garden\n');
@@ -1500,7 +1501,7 @@ test('a stdio client gets list_repos paths and list_hubs root as before, with no
   const top = await f.checkout(join(f.base, 'code/room'), { origin: 'https://github.com/me/room' });
   await f.cli('repos', 'locate', 'room', top);
   const client = new Client({ name: 'repos-local', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', f.workspace], env: f.env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', f.workspace], env: f.env, stderr: 'pipe' }));
   t.after(() => client.close());
   const listed = (await client.callTool({ name: 'list_repos', arguments: {} })).structuredContent;
   assert.deepEqual(listed, (await f.cli('repos')).json);
@@ -1565,7 +1566,7 @@ test('two people mounting one hub at one commit list the same repositories; the 
   assert.deepEqual(theirs.map(item => item.status), ['missing', 'missing']);
   assert.equal((await ben.cli('repos', 'sync')).code, 0);
   const { body } = await routing(ben.workspace);
-  const direct = `${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(ben.workspace)}`;
+  const direct = `${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(ben.workspace)}`;
   assert.ok(body.includes(`clone it with \`${direct} repos clone shared:/repos/orders\``), body);
   assert.ok(body.includes(`record that with \`${direct} repos locate shared:/repos/orders <path>\``), body);
   assert.ok(body.includes(`\`${direct} read shared:/repos/orders\``), body);
@@ -1734,7 +1735,7 @@ test('a declared mount not fetched here is named in the routing body with its ex
   assert.equal(synced.code, 0, JSON.stringify(synced.error));
   const { front, body } = await routing(workspace);
   assert.deepEqual(Object.keys(front.metadata), ['personal/main/room']);
-  const direct = `${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(workspace)}`;
+  const direct = `${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(workspace)}`;
   assert.ok(body.includes(`- \`shared\` (unfetched): \`${direct} mounts fetch shared\``), body);
   assert.doesNotMatch(body, /\bcd\s|npm run/);
 });
@@ -2046,7 +2047,7 @@ test('which mounted repositories pass the 200 cap is the same under Swedish and 
   team['repos/\u00e4.md'] = { title: 'ae', resource: 'https://github.com/s/ae' };
   await mount('team', await hubSource('team', team));
   const registered = async locale => {
-    const { stdout } = await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'repos'], { env: { ...env, LC_ALL: locale, LANG: locale } });
+    const { stdout } = await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'repos'], { env: { ...env, LC_ALL: locale, LANG: locale } });
     return JSON.parse(stdout).repositories.map(item => item.id).filter(id => /repos\/(?:z|\u00e4)$/.test(id));
   };
   assert.deepEqual(await registered('sv_SE.UTF-8'), ['team:/repos/z']);
@@ -2054,7 +2055,7 @@ test('which mounted repositories pass the 200 cap is the same under Swedish and 
   // The generated skills, which list a mount's repositories in order and only up to their bounds,
   // are byte for byte the same too.
   const skills = async locale => {
-    await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'repos', 'sync'], { env: { ...env, LC_ALL: locale, LANG: locale } });
+    await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'repos', 'sync'], { env: { ...env, LC_ALL: locale, LANG: locale } });
     const directory = join(workspace, '.state/generated');
     const names = (await readdir(directory)).filter(name => name.startsWith('my-repos')).sort();
     return Promise.all(names.map(async name => [name, await readFile(join(directory, name, 'SKILL.md'), 'utf8')]));

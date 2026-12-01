@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -20,7 +21,7 @@ async function fixture(t, addons) {
   delete env.CONTEXT_KIT_ROOT;
   const workspace = join(base, 'workspace');
   const run = async (...args) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env })).stdout) }; }
     catch (error) { return { code: error.code, error: JSON.parse(error.stderr).error, stdout: error.stdout }; }
   };
   const init = await run('init', workspace, ...(addons === undefined ? [] : ['--addons', addons]));
@@ -62,7 +63,7 @@ test('invalid addon configuration is reported by name', async t => {
   const operations = await cli('list');
   assert.equal(operations.error.code, 'INVALID_CONFIG');
   assert.match(operations.error.message, /workspace addons may only carry skills/);
-  assert.equal((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', join(workspace, '..', 'other'), '--addons', 'teleport']).catch(error => error)).code, 1);
+  assert.equal((await exec(kitHub.file, [...kitHub.args, 'init', join(workspace, '..', 'other'), '--addons', 'teleport']).catch(error => error)).code, 1);
 });
 
 // spec: addons / Core only
@@ -82,7 +83,7 @@ test('a core-only workspace has knowledge tools and no addon operations or skill
   assert.deepEqual((await cli('skills')).json.skills.map(skill => skill.name), ['context-kit']);
 
   const client = new Client({ name: 'addons-test', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const tools = (await client.listTools()).tools.map(tool => tool.name);
   assert.ok(tools.includes('browse_hub') && tools.includes('list_addons'));
@@ -104,7 +105,7 @@ test('without the maps addon, map commands fail and map tools are absent', async
   assert.ok(!(await cli('skills')).json.skills.some(skill => skill.name === 'behavior-map'));
 
   const client = new Client({ name: 'addons-test', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const tools = (await client.listTools()).tools.map(tool => tool.name);
   assert.ok(tools.includes('list_specs'));
@@ -119,7 +120,7 @@ test('maps is opt-in: a new workspace enables it only when named, and older ones
   assert.deepEqual((await cli('maps', 'list')).json.maps, []);
   assert.ok((await cli('skills')).json.skills.some(skill => skill.name === 'behavior-map'));
   const client = new Client({ name: 'addons-test', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env, stderr: 'pipe' }));
   t.after(() => client.close());
   assert.ok((await client.listTools()).tools.some(tool => tool.name === 'check_map'));
 

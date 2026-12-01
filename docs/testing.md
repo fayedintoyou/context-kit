@@ -91,6 +91,46 @@ On Windows the core is checked out with LF endings, as npm installs it. The test
 checkout with `core.autocrlf=true`, so its text files end lines in CRLF, as Git for
 Windows checks them out by default.
 
+## The executable
+
+The same suite runs against the single executable (`scripts/build-binary.mjs`, which
+needs the Bun in `.bun-version`):
+
+```sh
+node scripts/build-binary.mjs
+CONTEXT_KIT_TEST_BINARY=dist/context-kit-darwin-arm64 npm test
+```
+
+Tests start the kit through `test/e2e/support/core.mjs`, never `bin/*.mjs` directly:
+
+- `kitHub`, `kitMcp` and `kitGuard` are `{ file, args }` pairs for the CLI, the MCP server
+  and the tripwire: this checkout under Node, or the executable named by
+  `CONTEXT_KIT_TEST_BINARY`.
+- `installedCommand(name)` is the command `agents install` writes for an entry point.
+- `executableOnly` marks the `core-executable` scenarios and the executable's
+  `agent-installation` ones. Their evidence is the required `executable` job in
+  `.github/workflows/checks.yml`, which builds the Linux x64 executable and runs the whole
+  suite against it.
+- `nodeOnly(reason)` skips a test that needs Node itself. Each one is listed here with its
+  reason:
+
+  - `agents`: the three `setup` tests: setup by npm.
+  - `agents`: *an install killed right after a swap …* and *a kill right after a swap
+    between --link and copy …*: a Node preload kills the install.
+  - `agents`: *a harness writing its config …*, *a writer racing every attempt …* and *a
+    file the install created is deleted on uninstall …*: a Node preload races the edit.
+  - `agents`: *a late write through a descriptor …*: a Node preload writes late.
+  - `agents`: *an uninstall that loses the agents lock …*: a Node preload takes the lock.
+  - `archival`: *SIGINT/SIGTERM during a rehearsal …*: a Node preload slows OpenSpec.
+  - `merge-guard`: *workspaces run from the same core share one guard entry*: the
+    executable gives each workspace its own entry (`Tripwire per workspace`).
+
+  A few tests start Node on purpose, and pass either way:
+  - an npm-installed second core
+  - the `openspec` workflow's `node bin/hub.mjs`
+  - a preloaded install killed midway
+  - the wide `repos scan` with `--stack-size=100`
+
 ## Manual checks
 
 A scenario about an agent's reasoning rather than program behavior goes in

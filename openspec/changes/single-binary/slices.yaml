@@ -1,0 +1,23 @@
+# Slices merge to main one at a time (spec links wait for a slice to start).
+slices:
+  - id: executable
+    title: The single executable, its embedded files and OpenSpec, entry points naming it, and an e2e job against it
+    implements:
+      - core-executable / Self-contained executable
+      - core-executable / Embedded core files
+      - core-executable / OpenSpec in the executable
+      - core-executable / No Bun configuration from the directory
+      - agent-installation / Installed from the executable
+    # Toolkit detection touches the write guards in repos and mounts; files, okf, links and
+    # repo-context take the walks that behave the same under Bun as under Node.
+    paths: ["lib/runtime.mjs", "lib/hubs.mjs", "lib/addons.mjs", "lib/workspace.mjs", "lib/repos.mjs", "lib/mounts.mjs", "lib/files.mjs", "lib/okf.mjs", "lib/specs/links.mjs", "lib/repo-context.mjs", "lib/specs/openspec.mjs", "lib/install.mjs", "bin/executable.mjs", "bin/merge-guard.mjs", "scripts/build-binary.mjs", ".bun-version", ".gitignore", "test/e2e/**", ".github/workflows/checks.yml", ".context-kit/landing.json", "docs/testing.md", "openspec/changes/single-binary/**"]
+  - id: pinned-release
+    title: Release pins, the verified executable store, setup without npm, the release workflow and SETUP.md
+    implements:
+      - core-executable / Core version
+      - core-executable / Release pins
+      - core-executable / Executable store
+      - core-executable / Installs follow the pin
+      - agent-installation / One-command setup
+    depends_on: [executable]
+    paths: ["lib/core.mjs", "lib/runtime.mjs", "lib/workspace.mjs", "lib/install.mjs", "lib/operations.mjs", "lib/help.mjs", "lib/arguments.mjs", "bin/hub.mjs", "bin/executable.mjs", "scripts/build-binary.mjs", "test/e2e/**", ".github/workflows/release.yml", ".github/workflows/checks.yml", "docs/release.md", "docs/next.md", "docs/testing.md", "package.json", "package-lock.json", "SETUP.md", "README.md", "skills/context-kit/**", "openspec/changes/single-binary/**"]

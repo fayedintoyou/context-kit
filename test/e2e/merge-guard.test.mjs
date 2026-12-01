@@ -6,6 +6,7 @@ import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BINARY, kitGuard, kitHub, nodeOnly } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -19,7 +20,7 @@ const DENY = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDeci
 // Runs the hook as Claude Code does: the PreToolUse payload on stdin.
 function hook(input) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(kit, 'bin/merge-guard.mjs')], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(kitGuard.file, kitGuard.args, { stdio: ['pipe', 'pipe', 'pipe'] });
     const out = []; const err = [];
     child.stdout.on('data', chunk => out.push(chunk));
     child.stderr.on('data', chunk => err.push(chunk));
@@ -119,7 +120,8 @@ async function machine(t) {
     XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config'), PATH: '/usr/bin:/bin' };
   await mkdir(env.HOME);
   const run = async (core, args, extra = {}) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(core, 'bin/hub.mjs'), ...args], { env: { ...env, ...extra }, cwd: base })).stdout) }; }
+    const [file, ...prefix] = core === kit ? [kitHub.file, ...kitHub.args] : [process.execPath, join(core, 'bin/hub.mjs')];
+    try { return { code: 0, json: JSON.parse((await exec(file, [...prefix, ...args], { env: { ...env, ...extra }, cwd: base })).stdout) }; }
     catch (error) { return { code: error.code, error: error.stderr }; }
   };
   const workspace = async (name, core = kit) => {
@@ -131,7 +133,10 @@ async function machine(t) {
   return { base, env, run, workspace, user: join(env.CLAUDE_CONFIG_DIR, 'settings.json') };
 }
 const quote = value => `'${value.replaceAll("'", `'\\''`)}'`;
-const entryFor = core => ({ matcher: 'Bash', hooks: [{ type: 'command', command: `${quote(process.execPath)} ${quote(join(core, 'bin/merge-guard.mjs'))}` }] });
+// The entry a core writes: the executable's names the workspace it belongs to.
+const entryFor = (core, root) => ({ matcher: 'Bash', hooks: [{ type: 'command', command: core === kit && BINARY
+  ? [kitGuard.file, ...kitGuard.args, '--root', root].map(quote).join(' ')
+  : `${quote(process.execPath)} ${quote(join(core, 'bin/merge-guard.mjs'))}` }] });
 const guards = results => results.filter(item => item.kind === 'guard').map(item => [item.agent, item.action]);
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 
@@ -140,14 +145,14 @@ test('user scope writes Claude Code\'s user settings, under CLAUDE_CONFIG_DIR or
   const one = await workspace('one');
   const installed = await one.agents('install', '--agent', 'claude');
   assert.deepEqual(guards(installed.json.results), [['claude', 'installed']]);
-  assert.deepEqual(await json(user), { hooks: { PreToolUse: [entryFor(kit)] } });
+  assert.deepEqual(await json(user), { hooks: { PreToolUse: [entryFor(kit, one.path)] } });
   const status = await one.agents('status');
   assert.deepEqual(status.json.items.filter(item => item.kind === 'guard').map(item => [item.scope, item.path, item.state]), [['user', user, 'installed']]);
   const two = await workspace('two');
-  const result = await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', two.path, 'agents', 'install', '--agent', 'claude'],
+  const result = await exec(kitHub.file, [...kitHub.args, '--root', two.path, 'agents', 'install', '--agent', 'claude'],
     { env: { ...env, CLAUDE_CONFIG_DIR: '', XDG_BIN_HOME: join(env.HOME, 'bin-two') } });
   assert.deepEqual(guards(JSON.parse(result.stdout).results), [['claude', 'installed']]);
-  assert.deepEqual(await json(join(env.HOME, '.claude/settings.json')), { hooks: { PreToolUse: [entryFor(kit)] } });
+  assert.deepEqual(await json(join(env.HOME, '.claude/settings.json')), { hooks: { PreToolUse: [entryFor(kit, two.path)] } });
 });
 
 // spec: agent-installation / Scoped to the project
@@ -158,7 +163,7 @@ test('project scope writes the project\'s settings.local.json and leaves user se
   await mkdir(project);
   const installed = await one.agents('install', '--agent', 'claude', '--scope', 'project', '--project', project);
   assert.deepEqual(guards(installed.json.results), [['claude', 'installed']]);
-  assert.deepEqual(await json(join(project, '.claude/settings.local.json')), { hooks: { PreToolUse: [entryFor(kit)] } });
+  assert.deepEqual(await json(join(project, '.claude/settings.local.json')), { hooks: { PreToolUse: [entryFor(kit, one.path)] } });
   assert.equal(await exists(user), false);
   const removed = await one.agents('uninstall', '--agent', 'claude');
   assert.deepEqual(guards(removed.json.results), [['claude', 'removed']]);
@@ -177,7 +182,7 @@ test('a repeated install is unchanged, and uninstall leaves the settings exactly
   assert.deepEqual(guards((await one.agents('install', '--agent', 'claude')).json.results), [['claude', 'installed']]);
   const settings = await json(user);
   assert.equal(settings.model, 'opus');
-  assert.deepEqual(settings.hooks.PreToolUse, [JSON.parse(original).hooks.PreToolUse[0], entryFor(kit)]);
+  assert.deepEqual(settings.hooks.PreToolUse, [JSON.parse(original).hooks.PreToolUse[0], entryFor(kit, one.path)]);
   assert.deepEqual(settings.hooks.PostToolUse, JSON.parse(original).hooks.PostToolUse);
   const again = await one.agents('install', '--agent', 'claude');
   assert.deepEqual(guards(again.json.results), [['claude', 'unchanged']]);
@@ -213,7 +218,7 @@ test('malformed settings are refused untouched, and an edited entry is kept and 
   await writeFile(user, JSON.stringify(settings, null, 2) + '\n');
   assert.deepEqual((await one.agents('status')).json.items.filter(item => item.kind === 'guard').map(item => item.state), ['missing']);
   assert.deepEqual(guards((await one.agents('install', '--agent', 'claude')).json.results), [['claude', 'installed']]);
-  assert.deepEqual((await json(user)).hooks.PreToolUse, [settings.hooks.PreToolUse[0], entryFor(kit)]);
+  assert.deepEqual((await json(user)).hooks.PreToolUse, [settings.hooks.PreToolUse[0], entryFor(kit, one.path)]);
 });
 
 // A second core, as a second workspace pinned to its own copy of Context Kit would have.
@@ -234,13 +239,13 @@ test('--force replaces only this workspace\'s edited entry among reordered and f
   const foreign = { matcher: 'Bash', hooks: [{ type: 'command', command: '/usr/local/bin/audit-bash' }] };
   const settings = await json(user);
   const [theirs, mine] = settings.hooks.PreToolUse;
-  assert.deepEqual([theirs, mine], [entryFor(other.core), entryFor(kit)]);
+  assert.deepEqual([theirs, mine], [entryFor(other.core), entryFor(kit, one.path)]);
   const editedMine = { ...mine, hooks: [{ ...mine.hooks[0], command: `${mine.hooks[0].command} --edited` }] };
   settings.hooks.PreToolUse = [editedMine, foreign, theirs];
   await writeFile(user, JSON.stringify(settings, null, 2) + '\n');
   assert.deepEqual(guards((await one.agents('install', '--agent', 'claude')).json.results), [['claude', 'edited']]);
   assert.deepEqual(guards((await one.agents('install', '--agent', 'claude', '--force')).json.results), [['claude', 'updated']]);
-  assert.deepEqual((await json(user)).hooks.PreToolUse, [entryFor(kit), foreign, theirs]);
+  assert.deepEqual((await json(user)).hooks.PreToolUse, [entryFor(kit, one.path), foreign, theirs]);
   // Each workspace owns its own entry: uninstalling one leaves the other's installed.
   assert.deepEqual(guards((await one.agents('uninstall', '--agent', 'claude')).json.results), [['claude', 'removed']]);
   assert.deepEqual((await json(user)).hooks.PreToolUse, [foreign, theirs]);
@@ -314,19 +319,19 @@ test('uninstall restores hook containers that existed before, even empty ones', 
     const text = JSON.stringify(original, null, 2) + '\n';
     await writeFile(user, text);
     assert.deepEqual(guards((await one.agents('install', '--agent', 'claude')).json.results), [['claude', 'installed']]);
-    assert.deepEqual((await json(user)).hooks.PreToolUse, [entryFor(kit)]);
+    assert.deepEqual((await json(user)).hooks.PreToolUse, [entryFor(kit, one.path)]);
     assert.deepEqual(guards((await one.agents('uninstall', '--agent', 'claude')).json.results), [['claude', 'removed']]);
     assert.equal(await readFile(user, 'utf8'), text, JSON.stringify(original));
   }
 });
 
-test('workspaces run from the same core share one guard entry', async t => {
+test('workspaces run from the same core share one guard entry', nodeOnly('the executable gives each workspace its own entry (Tripwire per workspace)'), async t => {
   const { workspace, user } = await machine(t);
   const one = await workspace('one');
   const two = await workspace('two');
   assert.deepEqual(guards((await one.agents('install', '--agent', 'claude')).json.results), [['claude', 'installed']]);
   assert.deepEqual(guards((await two.agents('install', '--agent', 'claude')).json.results), [['claude', 'unchanged']]);
-  assert.deepEqual((await json(user)).hooks.PreToolUse, [entryFor(kit)]);
+  assert.deepEqual((await json(user)).hooks.PreToolUse, [entryFor(kit, one.path)]);
   assert.deepEqual(guards((await one.agents('uninstall', '--agent', 'claude')).json.results), [['claude', 'removed']]);
   assert.equal(await exists(user), false, 'the shared entry is gone with the file the install created');
   assert.deepEqual((await two.agents('status')).json.items.filter(item => item.kind === 'guard').map(item => item.state), ['missing']);

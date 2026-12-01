@@ -14,6 +14,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { localOnlyOperations } from '../../lib/operations.mjs';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -26,7 +27,7 @@ async function fixture(t) {
   delete env.CONTEXT_KIT_ROOT;
   delete env.CONTEXT_KIT_MCP_TOKEN;
   const workspace = join(base, 'workspace');
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', workspace], { env });
+  await exec(kitHub.file, [...kitHub.args, 'init', workspace], { env });
   const children = [];
   t.after(async () => {
     for (const child of children) child.kill();
@@ -36,7 +37,7 @@ async function fixture(t) {
   });
   // Starts bin/mcp.mjs --http and resolves with the URL from its first stderr line (secret null: no token set).
   const serve = async (flags = [], { secret = token } = {}) => {
-    const child = spawn(process.execPath, [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--http', '0', ...flags],
+    const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0', ...flags],
       { env: { ...env, ...(secret === null ? {} : { CONTEXT_KIT_MCP_TOKEN: secret }) }, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(child);
     let stderr = '';
@@ -53,7 +54,7 @@ async function fixture(t) {
   };
   const stdio = async (...flags) => {
     const client = new Client({ name: 'context-kit-test', version: '0.0.0' });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace, ...flags], env, cwd: base, stderr: 'pipe' }));
+    await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, ...flags], env, cwd: base, stderr: 'pipe' }));
     t.after(() => client.close());
     return client;
   };
@@ -333,14 +334,14 @@ test('HTTP mode refuses to start without a long enough token', async t => {
   }
   // The token is read only from the environment.
   const { env, workspace } = await fixture(t);
-  const flagged = await exec(process.execPath, [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--http', '0', '--token', token], { env }).catch(error => error);
+  const flagged = await exec(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0', '--token', token], { env }).catch(error => error);
   assert.equal(flagged.code, 1);
   assert.equal(JSON.parse(flagged.stderr).error.code, 'INVALID_INPUT');
   // Numeric options must be safe integers, and --session-idle must fit a timer (2147483 s at most).
   const bad = [['--http', '65536'], ['--max-sessions', '0'], ['--max-sessions', '9007199254740993'], ['--max-sessions', '1e3'],
     ['--session-idle', '0'], ['--session-idle', '2147484'], ['--session-idle', '99999999999999999999']];
   for (const flags of bad) {
-    const refused = await exec(process.execPath, [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--http', '0', ...flags],
+    const refused = await exec(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0', ...flags],
       { env: { ...env, CONTEXT_KIT_MCP_TOKEN: token } }).catch(error => error);
     assert.equal(refused.code, 1, flags.join(' '));
     assert.equal(JSON.parse(refused.stderr).error.code, 'INVALID_INPUT', flags.join(' '));
@@ -461,7 +462,7 @@ test('an authorized HTTP client reads a mounted hub exactly as a stdio client do
   await writeFile(join(source, 'tables/orders.md'), '---\ntype: Table\ntitle: Orders\n---\n\n# Orders\n\nOne row per heron order.\n');
   for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'first']]) await exec('git', args, { cwd: source, env: gitEnv });
   const commit = (await exec('git', ['rev-parse', 'HEAD'], { cwd: source, env: gitEnv })).stdout.trim();
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'mounts', 'add', 'shared', `file://${source}`], { env: gitEnv });
+  await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'mounts', 'add', 'shared', `file://${source}`], { env: gitEnv });
   const mount = { name: 'shared', source: `file://${source}`, path: '', commit };
   // Over HTTP the file: source is a path on the serving machine, labeled as such.
   const remoteMount = labeled(mount, ['source']);
@@ -510,7 +511,7 @@ async function pathsWorkspace({ base, workspace, env }) {
   await mkdir(env.HOME);
   const put = async (root, path, content) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), content); };
   const git = (cwd, ...args) => exec('git', args, { cwd, env });
-  const hub = (...args) => exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, ...args], { env });
+  const hub = (...args) => exec(kitHub.file, [...kitHub.args, '--root', workspace, ...args], { env });
   const commitAll = async root => { await git(root, 'init', '-q', '-b', 'main'); await git(root, 'add', '-A'); await git(root, 'commit', '-qm', 'start'); };
   await writeFile(join(workspace, 'context-kit.json'), JSON.stringify({ version: 1, addons: ['maps', 'reflect', 'review', 'specs'] }));
   await put(workspace, 'hubs/personal/room.md', '---\ntype: Repository\ntitle: room\nresource: https://github.com/me/room\n---\n\n# room\n');
@@ -574,7 +575,7 @@ async function pathsWorkspace({ base, workspace, env }) {
   await hub('mounts', 'add', 'other', `file://${mounted}`);
   // A captured note (body on stdin), so inbox reads have one.
   await new Promise((done, failed) => {
-    const child = execFile(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'capture', 'personal/main', 'A note', '--by', 'human:test'], { env }, error => error ? failed(error) : done());
+    const child = execFile(kitHub.file, [...kitHub.args, '--root', workspace, 'capture', 'personal/main', 'A note', '--by', 'human:test'], { env }, error => error ? failed(error) : done());
     child.stdin.end('Captured before the sweep.\n');
   });
   // Agents installed for Codex, then the installed my-repos replaced by a copy of the user's.

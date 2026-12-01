@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -19,7 +20,7 @@ async function fixture(t) {
   delete env.CONTEXT_KIT_ROOT;
   const workspace = join(base, 'workspace');
   const cli = async (...args) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env })).stdout) }; }
     catch (error) { return { code: error.code, error: JSON.parse(error.stderr).error, stdout: error.stdout }; }
   };
   await cli('init', workspace);
@@ -81,7 +82,7 @@ test('skills declared by several hubs are listed once', async t => {
 test('the MCP server offers declared skills as prompts', async t => {
   const { env, workspace } = await fixture(t);
   const client = new Client({ name: 'skills-test', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const { prompts } = await client.listPrompts();
   assert.deepEqual(prompts.map(prompt => prompt.name), ['context-kit', 'reflect', 'independent-review', 'audit-canonical-specs', 'garden-canonical-specs', 'slice-change', 'reconcile-change']);

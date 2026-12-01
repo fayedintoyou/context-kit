@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -19,9 +20,9 @@ async function workspace(t, ...initArgs) {
   const env = { ...process.env, XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config') };
   delete env.CONTEXT_KIT_ROOT;
   const root = join(base, 'workspace');
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', root, ...initArgs], { env });
+  await exec(kitHub.file, [...kitHub.args, 'init', root, ...initArgs], { env });
   const cli = async (...args) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', root, ...args], { env })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', root, ...args], { env })).stdout) }; }
     catch (error) { return { code: error.code, error: JSON.parse(error.stderr).error }; }
   };
   return { base, env, root, cli };
@@ -46,7 +47,7 @@ test('help lists and shows topics over CLI and MCP, even with broken addon confi
   await writeFile(join(root, 'context-kit.json'), '{"version": 1, "addons": []}');
 
   const client = new Client({ name: 'help-test', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', root], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', root], env, stderr: 'pipe' }));
   t.after(() => client.close());
   assert.deepEqual((await client.callTool({ name: 'help', arguments: {} })).structuredContent, (await cli('help')).json);
   assert.deepEqual((await client.callTool({ name: 'help', arguments: { topic: 'commands' } })).structuredContent, (await cli('help', 'commands')).json);
@@ -67,7 +68,7 @@ test('the core help skill ships with every workspace and install', async t => {
   await symlink(process.execPath, join(bin, 'node'));
   const env = { HOME: join(base, 'home'), CLAUDE_CONFIG_DIR: join(base, 'claude'), CODEX_HOME: join(base, 'codex'), PATH: `${bin}:/usr/bin:/bin` };
   await mkdir(env.HOME);
-  const installed = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', root, 'agents', 'install', '--agent', 'claude'], { env })).stdout);
+  const installed = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', root, 'agents', 'install', '--agent', 'claude'], { env })).stdout);
   assert.deepEqual(installed.results.filter(item => item.kind === 'skill').map(item => item.name), ['context-kit']);
   assert.deepEqual((await readdir(join(base, 'claude/skills/context-kit/references'))).sort(), files.map(name => `${name}.md`));
 });
@@ -75,7 +76,7 @@ test('the core help skill ships with every workspace and install', async t => {
 // spec: help / Help covers the tool
 test('help mentions every CLI command, MCP tool and error code', async () => {
   const help = (await Promise.all((await readdir(references)).map(name => readFile(join(references, name), 'utf8')))).join('\n');
-  const usage = (await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--help'])).stdout;
+  const usage = (await exec(kitHub.file, [...kitHub.args, '--help'])).stdout;
   const commands = new Set();
   for (const line of usage.split('\n').slice(1)) {
     for (const part of line.trim().split('|')) {

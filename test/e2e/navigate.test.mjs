@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { installedCommand, kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -24,7 +25,7 @@ async function fixture(t) {
   delete env.CONTEXT_KIT_ROOT;
   const workspace = join(base, 'workspace');
   const run = async (...args) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env })).stdout) }; }
     catch (error) { return { code: error.code, error: JSON.parse(error.stderr).error, stdout: error.stdout }; }
   };
   await run('init', workspace);
@@ -39,11 +40,11 @@ async function fixture(t) {
   await writeFile(join(hub, 'references/checklist.txt'), 'checklist');
   await writeFile(join(hub, 'log.md'), '# Log\n\n## 2026-10-17\n* **Creation**: Added playbooks.\n');
   await writeFile(join(hub, 'scratch.md'), 'not a concept\n');
-  await exec('sh', ['-c', `printf 'Remember the walrus.\\n' | "${process.execPath}" "${join(kit, 'bin/hub.mjs')}" --root "${workspace}" capture personal/main Idea`], { env });
+  await exec('sh', ['-c', `printf 'Remember the walrus.\\n' | ${installedCommand('hub').map(word => `"${word}"`).join(' ')} --root "${workspace}" capture personal/main Idea`], { env });
   const cli = (...args) => run('--root', workspace, ...args);
   const mcp = async () => {
     const client = new Client({ name: 'nav-test', version: '1.0.0' });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env, stderr: 'pipe' }));
+    await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env, stderr: 'pipe' }));
     t.after(() => client.close());
     return client;
   };
@@ -200,7 +201,7 @@ async function mountFixture(t) {
   await mkdir(env.HOME);
   const workspace = join(base, 'workspace');
   const run = async (...args) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env })).stdout) }; }
     catch (error) { return { code: error.code, error: error.stderr ? JSON.parse(error.stderr).error : undefined, output: `${error.stdout}${error.stderr}` }; }
   };
   await run('init', workspace);
@@ -222,14 +223,14 @@ async function mountFixture(t) {
   };
   const mcp = async () => {
     const client = new Client({ name: 'nav-mounts-test', version: '1.0.0' });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env, stderr: 'pipe' }));
+    await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env, stderr: 'pipe' }));
     t.after(() => client.close());
     return (name, args) => call(client, name, args);
   };
   // The remote HTTP server behind a bearer token, and an MCP SDK client for it.
   const http = async () => {
     const token = 'nav-test-token-0123456789abcdef0123456789abcdef';
-    const child = spawn(process.execPath, [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--http', '0'],
+    const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0'],
       { env: { ...env, CONTEXT_KIT_MCP_TOKEN: token }, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(child);
     let stderr = '';

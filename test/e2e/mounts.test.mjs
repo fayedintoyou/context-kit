@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -25,7 +26,7 @@ async function fixture(t) {
   const run = async (args, extraEnv = {}, input) => {
     const started = Date.now();
     try {
-      const running = exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env: { ...env, ...extraEnv } });
+      const running = exec(kitHub.file, [...kitHub.args, ...args], { env: { ...env, ...extraEnv } });
       if (input !== undefined) running.child.stdin.end(input);
       const { stdout, stderr } = await running;
       return { code: 0, json: JSON.parse(stdout), output: stdout + stderr, ms: Date.now() - started };
@@ -62,7 +63,7 @@ async function fixture(t) {
   // An MCP SDK client over stdio for the workspace.
   const mcp = async (...flags) => {
     const client = new Client({ name: 'mounts-test', version: '1.0.0' });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace, ...flags], env, stderr: 'pipe' }));
+    await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, ...flags], env, stderr: 'pipe' }));
     t.after(() => client.close());
     const call = async (name, args = {}) => {
       const result = await client.callTool({ name, arguments: args });
@@ -344,7 +345,7 @@ test('mounts and list_mounts agree, and MCP cannot change mounts even with write
     { name: 'staging', status: 'unfetched', commit: source.first, trust: null }]);
 
   const client = new Client({ name: 'mounts-test', version: '1.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const { tools } = await client.listTools();
   assert.deepEqual(tools.filter(tool => /mount/.test(tool.name)).map(tool => tool.name), ['list_mounts']);

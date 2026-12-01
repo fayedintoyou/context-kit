@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { parse as parseYaml } from 'yaml';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -39,7 +40,7 @@ async function fixture(t, name = 'pigeon') {
   const cli = async (...args) => {
     const parse = text => (text.trim() ? JSON.parse(text) : undefined);
     try {
-      const { stdout } = await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', root, ...args], { env });
+      const { stdout } = await exec(kitHub.file, [...kitHub.args, '--root', root, ...args], { env });
       return { code: 0, json: parse(stdout), stdout };
     } catch (error) {
       if (typeof error.code !== 'number') throw error;
@@ -50,7 +51,7 @@ async function fixture(t, name = 'pigeon') {
   const mcp = async (name, args = {}) => {
     if (!client) {
       client = new Client({ name: 'maps-test', version: '1.0.0' });
-      await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', root], env, stderr: 'pipe' }));
+      await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', root], env, stderr: 'pipe' }));
       t.after(() => client.close());
     }
     const result = await client.callTool({ name, arguments: args });
@@ -440,7 +441,7 @@ test('writing refuses a map with errors, and map files are never followed throug
   assert.match(refused.error.message, /maps check alerts/);
   assert.equal(await readFile(mapFile, 'utf8'), before);
   assert.equal((await mcp('write_map_diagram', { map: 'alerts' })).error.code, 'UNKNOWN_OPERATION');
-  const implicit = await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'maps', 'render', 'alerts', '--write'], { cwd: root, env }).catch(error => error);
+  const implicit = await exec(kitHub.file, [...kitHub.args, 'maps', 'render', 'alerts', '--write'], { cwd: root, env }).catch(error => error);
   assert.equal(JSON.parse(implicit.stderr).error.code, 'WRITE_DISABLED');
 
   await writeFile(join(base, 'outside.md'), '---\ntype: BehaviorMap\ntitle: Outside\n---\n\nNot in this repository.\n');
@@ -1203,7 +1204,7 @@ test('pin, check, render and check converge, and pinning and rendering again cha
 test('pinning is CLI-only, needs an explicit root and refuses a map it cannot pin without other changes', async t => {
   const { root, env, cli, mcp, mapFile, editMap } = await fixture(t);
   assert.equal((await mcp('pin_map', { map: 'alerts' })).error.code, 'UNKNOWN_OPERATION');
-  const implicit = await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'maps', 'pin', 'alerts'], { cwd: root, env }).catch(error => error);
+  const implicit = await exec(kitHub.file, [...kitHub.args, 'maps', 'pin', 'alerts'], { cwd: root, env }).catch(error => error);
   assert.equal(JSON.parse(implicit.stderr).error.code, 'WRITE_DISABLED');
   assert.equal((await cli('maps', 'pin', 'sign-out')).error.code, 'UNKNOWN_MAP');
 

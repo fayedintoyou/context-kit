@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = fileURLToPath(new URL('../../', import.meta.url));
@@ -30,7 +31,7 @@ async function fixture(t) {
   await put(root, 'openspec/config.yaml', 'schema: spec-driven\n');
   await put(root, 'openspec/specs/locations/spec.md', spec(requirement('Search')));
   const cli = async (...args) => {
-    try { return JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', root, ...args], { env })).stdout); }
+    try { return JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', root, ...args], { env })).stdout); }
     catch (error) { return JSON.parse(error.stderr || error.stdout); }
   };
   const os = (...args) => exec(process.execPath, [openspec, ...args], { cwd: root, env });
@@ -225,15 +226,15 @@ test('bad YAML, invalid identifiers and limits name the configuration problem', 
 test('MCP and CLI return the same report and respect addon selection', async t => {
   const { root, env, cli } = await fixture(t);
   const client = new Client({ name: 'garden-test', version: '1.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', root], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', root], env, stderr: 'pipe' }));
   t.after(() => client.close());
   assert.ok((await client.listTools()).tools.some(tool => tool.name === 'garden_specs'));
   const report = await client.callTool({ name: 'garden_specs', arguments: {} });
   assert.deepEqual(JSON.parse(report.content[0].text), await cli('specs', 'garden'));
   const disabled = join(root, 'core-only');
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', disabled, '--addons', 'none'], { env });
+  await exec(kitHub.file, [...kitHub.args, 'init', disabled, '--addons', 'none'], { env });
   const core = new Client({ name: 'garden-disabled', version: '1.0' });
-  await core.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', disabled], env, stderr: 'pipe' }));
+  await core.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', disabled], env, stderr: 'pipe' }));
   t.after(() => core.close());
   assert.ok(!(await core.listTools()).tools.some(tool => tool.name === 'garden_specs'));
   const refused = await core.callTool({ name: 'garden_specs', arguments: {} });

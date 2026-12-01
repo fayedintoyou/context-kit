@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = fileURLToPath(new URL('../../', import.meta.url));
@@ -65,7 +66,7 @@ async function fixture(t, { slices = plan, gh } = {}) {
   await git('add', '.');
   await git('commit', '-qm', 'Propose deliver');
   const cli = async (...args) => {
-    try { return JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', root, ...args], { env })).stdout); }
+    try { return JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', root, ...args], { env })).stdout); }
     catch (error) { return JSON.parse(error.stderr || error.stdout); }
   };
   // A slice commit carries the trailers; the file defaults to one inside the slice's scope.
@@ -148,7 +149,7 @@ async function storeFixture(t, { located = ['site', 'game'], remotes = {}, gh, e
   const checkouts = {};
   for (const name of located) checkouts[name] = await partyCheckout(context, name, remotes[name]);
   const client = new Client({ name: 'progress-store-test', version: '1.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', root], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', root], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const mcp = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
   return { ...context, store, storeGit: git, client, mcp, checkouts };
@@ -273,16 +274,16 @@ test('MCP returns the same status and respects addon selection', async t => {
   const { root, env, cli, land } = await fixture(t);
   await land('storage');
   const client = new Client({ name: 'progress-test', version: '1.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', root], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', root], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const tools = (await client.listTools()).tools.map(tool => tool.name);
   for (const name of ['change_status', 'next_slices', 'read_slice', 'reconcile_change']) assert.ok(tools.includes(name), name);
   const result = await client.callTool({ name: 'change_status', arguments: { change: 'deliver' } });
   assert.deepEqual(JSON.parse(result.content[0].text), await cli('specs', 'status', 'deliver'));
   const disabled = join(root, 'core-only');
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', disabled, '--addons', 'none'], { env });
+  await exec(kitHub.file, [...kitHub.args, 'init', disabled, '--addons', 'none'], { env });
   const core = new Client({ name: 'progress-disabled', version: '1.0' });
-  await core.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', disabled], env, stderr: 'pipe' }));
+  await core.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', disabled], env, stderr: 'pipe' }));
   t.after(() => core.close());
   assert.ok(!(await core.listTools()).tools.some(tool => tool.name === 'change_status'));
   const refused = await core.callTool({ name: 'change_status', arguments: { change: 'deliver' } });
@@ -490,7 +491,7 @@ test('store slices must name a declared party and repository slices none', async
   }
   // A store maintained in place (--root <store>) is still a store: its identity file says so.
   await put(store, 'openspec/changes/embed/slices.yaml', storePlan);
-  const inPlace = (...args) => exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', store, ...args], { env })
+  const inPlace = (...args) => exec(kitHub.file, [...kitHub.args, '--root', store, ...args], { env })
     .then(({ stdout }) => JSON.parse(stdout), error => JSON.parse(error.stderr || error.stdout));
   assert.deepEqual((await inPlace('specs', 'status', 'embed')).slices.map(slice => slice.repo?.party), ['game', 'site', 'site']);
   await put(store, 'openspec/changes/embed/slices.yaml', storePlan.replace('    repo: game\n', ''));

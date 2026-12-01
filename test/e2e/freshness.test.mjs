@@ -6,6 +6,7 @@ import { mkdtemp, writeFile, readFile, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { kitHub } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -19,7 +20,7 @@ async function fixture(t, policy, concepts) {
   const env = { ...process.env, XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config') };
   delete env.CONTEXT_KIT_ROOT;
   const workspace = join(base, 'workspace');
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', workspace], { env });
+  await exec(kitHub.file, [...kitHub.args, 'init', workspace], { env });
   const hub = join(workspace, 'hubs/personal');
   for (const [name, frontmatter] of Object.entries(concepts)) {
     await writeFile(join(hub, `${name}.md`), `---\n${frontmatter}\n---\n\nZebra ${name}.\n`);
@@ -29,7 +30,7 @@ async function fixture(t, policy, concepts) {
   await writeFile(manifestPath, JSON.stringify({ ...manifest, documents: ['README.md', ...Object.keys(concepts).map(name => `${name}.md`)],
     ...(policy === undefined ? {} : { freshness: policy }) }));
   const cli = async (...args) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, ...args], { env })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', workspace, ...args], { env })).stdout) }; }
     catch (error) { return { code: error.code, error: JSON.parse(error.stderr).error }; }
   };
   return { cli };
