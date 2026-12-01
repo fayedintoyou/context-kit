@@ -3,6 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { access, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,7 +12,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { WINDOWS, basics, fakeCli, posixOnly, systemPath } from './support/platform.mjs';
-import { BINARY, executableOnly } from './support/core.mjs';
+import { BINARY, VERSION, executableOnly, storedCore } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const exists = path => access(path).then(() => true, () => false);
@@ -34,7 +36,8 @@ fs.writeFileSync(file, JSON.stringify(servers));
 // An isolated machine whose PATH holds git and the chosen fake agent CLIs, and no node.
 async function machine(t, { agents = [], binary = BINARY } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-executable-')));
-  t.after(() => rm(base, { recursive: true, force: true }));
+  // Windows can hold a stored executable that just ran (Defender) for a moment.
+  t.after(() => rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
   const bin = join(base, 'bin');
   await mkdir(bin);
   if (!WINDOWS) {
@@ -202,14 +205,16 @@ test('agents install from the executable points every entry point at it', execut
   await exec('git', ['init', '-q'], { cwd: workspace });
   const installed = await m.run(['--root', workspace, 'agents', 'install', '--agent', 'claude,codex']);
   assert.equal(installed.code, 0, installed.stderr);
-  const server = [BINARY, 'mcp', '--root', workspace, '--no-skill-prompts'];
+  // The stored executable: an install runs from the store, never from a download.
+  const stored = storedCore(m.env);
+  const server = [stored, 'mcp', '--root', workspace, '--no-skill-prompts'];
   const adds = (await m.calls()).filter(call => call.args.includes('add'));
   assert.deepEqual(adds.map(call => [call.agent, call.args.slice(call.args.indexOf('--') + 1)]), [['claude', server], ['codex', server]]);
   const settings = JSON.parse(await readFile(join(m.env.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8'));
-  assert.deepEqual(settings.hooks.PreToolUse.map(entry => entry.hooks[0].command), [[BINARY, 'merge-guard', '--root', workspace].map(quote).join(' ')]);
+  assert.deepEqual(settings.hooks.PreToolUse.map(entry => entry.hooks[0].command), [[stored, 'merge-guard', '--root', workspace].map(quote).join(' ')]);
   for (const name of ['post-merge', 'post-rewrite']) {
     const hook = await readFile(join(workspace, '.git', 'hooks', name), 'utf8');
-    assert.ok(hook.includes(`${quote(BINARY)} --root ${quote(workspace)} repos sync`), hook);
+    assert.ok(hook.includes(`${quote(stored)} --root ${quote(workspace)} repos sync`), hook);
   }
   const elsewhere = join(m.base, 'elsewhere');
   await mkdir(elsewhere);
@@ -227,7 +232,7 @@ test('workspaces installed by one executable each own their tripwire entry', exe
   assert.equal((await m.run(['--root', one, 'agents', 'install', '--agent', 'claude'])).code, 0);
   assert.equal((await m.run(['--root', two, 'agents', 'install', '--agent', 'claude', '--force'], { extra: { XDG_BIN_HOME: join(m.base, 'bin-two') } })).code, 0);
   const entries = JSON.parse(await readFile(settingsFile, 'utf8')).hooks.PreToolUse.map(entry => entry.hooks[0].command);
-  assert.deepEqual(entries, [one, two].map(root => [BINARY, 'merge-guard', '--root', root].map(quote).join(' ')));
+  assert.deepEqual(entries, [one, two].map(root => [storedCore(m.env), 'merge-guard', '--root', root].map(quote).join(' ')));
   const removed = await m.run(['--root', one, 'agents', 'uninstall', '--agent', 'claude']);
   assert.ok(removed.json.results.some(item => item.kind === 'guard' && item.action === 'removed'), removed.stdout);
   assert.deepEqual(JSON.parse(await readFile(settingsFile, 'utf8')).hooks.PreToolUse.map(entry => entry.hooks[0].command), [entries[1]]);
@@ -237,38 +242,231 @@ test('workspaces installed by one executable each own their tripwire entry', exe
 
 // spec: agent-installation / Executable gone
 test('once the executable is gone the launcher fails LAUNCHER_BROKEN and the registrations are broken', executableOnly, async t => {
-  const scratch = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-executable-copy-')));
-  t.after(() => rm(scratch, { recursive: true, force: true }));
-  const copy = join(scratch, WINDOWS ? 'context-kit.exe' : 'context-kit');
-  await copyFile(BINARY, copy);
-  const m = await machine(t, { agents: ['claude'], binary: copy });
+  const m = await machine(t, { agents: ['claude'] });
   const workspace = await workspaceIn(m);
   assert.equal((await m.run(['--root', workspace, 'agents', 'install', '--agent', 'claude'])).code, 0);
-  await rm(copy);
+  const stored = storedCore(m.env);
+  await rm(stored);
   const launcher = join(m.env.XDG_BIN_HOME, WINDOWS ? 'context-kit.cmd' : 'context-kit');
   const broken = await exec(launcher, ['repos'], { env: m.env, shell: WINDOWS }).catch(error => error);
   assert.notEqual(broken.code, 0);
   const error = JSON.parse(broken.stderr.trim().split('\n').at(-1)).error;
   assert.equal(error.code, 'LAUNCHER_BROKEN');
-  assert.ok(error.message.includes(copy), error.message);
-  const status = await exec(BINARY, ['--root', workspace, 'agents', 'status'], { env: m.env });
-  assert.deepEqual(JSON.parse(status.stdout).items.filter(item => item.kind === 'mcp').map(item => item.state), ['broken']);
+  assert.ok(error.message.includes(stored), error.message);
+  const status = await m.run(['--root', workspace, 'agents', 'status']);
+  assert.deepEqual(status.json.items.filter(item => item.kind === 'mcp').map(item => item.state), ['broken']);
 });
 
-// The executable saved where the launcher goes is never replaced by it, even with --force:
-// that launcher would run itself.
-test('agents install refuses to write the launcher over the executable running it', executableOnly, async t => {
+// A download saved where the launcher goes is a file Context Kit didn't write: install leaves
+// it without --force. With --force it becomes the launcher, which runs the stored executable,
+// never itself.
+test('the launcher replaces a download saved in its place only with --force, and runs the stored executable', executableOnly, async t => {
   const m = await machine(t);
   await mkdir(m.env.XDG_BIN_HOME, { recursive: true });
-  const saved = join(m.env.XDG_BIN_HOME, WINDOWS ? 'context-kit.exe' : 'context-kit');
+  // On Windows the launchers are context-kit and context-kit.cmd; an .exe can't take either name.
+  if (WINDOWS) return t.skip('Windows can\'t start an executable saved without .exe as the launcher\'s name');
+  const saved = join(m.env.XDG_BIN_HOME, 'context-kit');
   await copyFile(BINARY, saved);
   const workspace = join(m.base, 'workspace');
   assert.equal((await m.run(['init', workspace])).code, 0);
-  const before = await readFile(saved);
-  for (const args of [[], ['--force']]) {
-    const result = await exec(saved, ['--root', workspace, 'agents', 'install', '--agent', 'claude', ...args], { env: m.env });
-    const launcher = JSON.parse(result.stdout).results.find(item => item.kind === 'launcher' && item.path === saved);
-    if (!WINDOWS) assert.deepEqual([launcher.action, launcher.code], ['refused', 'LAUNCHER_IS_CORE'], result.stdout);
+  const first = JSON.parse((await exec(saved, ['--root', workspace, 'agents', 'install', '--agent', 'claude'], { env: m.env })).stdout);
+  assert.equal(first.results.find(item => item.kind === 'launcher' && item.path === saved).action, 'conflict');
+  const forced = JSON.parse((await exec(saved, ['--root', workspace, 'agents', 'install', '--agent', 'claude', '--force'], { env: m.env })).stdout);
+  assert.ok(['installed', 'updated'].includes(forced.results.find(item => item.kind === 'launcher' && item.path === saved).action), forced.results);
+  if (!WINDOWS) {
+    assert.ok((await readFile(saved, 'utf8')).includes(quote(storedCore(m.env))));
+    const listed = await exec(saved, ['repos'], { env: m.env, timeout: 20000 });
+    assert.equal(JSON.parse(listed.stdout).root, workspace);
   }
-  assert.ok((await readFile(saved)).equals(before), 'the executable is unchanged');
+});
+
+// --- Pinned releases ---------------------------------------------------------------------
+
+const asset = `context-kit-${WINDOWS ? 'windows' : process.platform}-${process.arch}${WINDOWS ? '.exe' : ''}`;
+const sha256 = async path => createHash('sha256').update(await readFile(path)).digest('hex');
+// A local release server: /v<version>/<asset> and /v<version>/SHA256SUMS from a directory of
+// releases, counting the requests for each path.
+async function releaseServer(t, releases) {
+  const requests = {};
+  const server = createServer(async (request, response) => {
+    requests[request.url] = (requests[request.url] ?? 0) + 1;
+    try { response.end(await readFile(join(releases, decodeURIComponent(request.url)))); }
+    catch { response.statusCode = 404; response.end(); }
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => new Promise(done => server.close(done)));
+  return { url: `http://127.0.0.1:${server.address().port}`, requests };
+}
+// Release v<version> served as this executable, with SHA256SUMS holding `sum` or its own.
+async function release(m, version, sum) {
+  const directory = join(m.base, 'releases', `v${version}`);
+  await mkdir(directory, { recursive: true });
+  await copyFile(BINARY, join(directory, asset));
+  await writeFile(join(directory, 'SHA256SUMS'), `${sum ?? await sha256(BINARY)}  ${asset}\n${'0'.repeat(64)}  context-kit-other-target\n`);
+  return join(m.base, 'releases');
+}
+const pinTo = async (workspace, spec) => {
+  const manifest = JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8'));
+  await writeFile(join(workspace, 'package.json'), JSON.stringify({ ...manifest, dependencies: { 'context-kit': spec } }, null, 2) + '\n');
+};
+const storedAt = (m, version) => join(dirname(dirname(storedCore(m.env))), version, WINDOWS ? 'context-kit.exe' : 'context-kit');
+
+// spec: core-executable / New workspace pin
+test('init from the executable pins its own release', executableOnly, async t => {
+  const m = await machine(t);
+  const workspace = join(m.base, 'workspace');
+  const init = await m.run(['init', workspace]);
+  assert.equal(init.code, 0, init.stderr);
+  const pin = `github:fayedintoyou/context-kit#v${VERSION}`;
+  assert.equal(JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8')).dependencies['context-kit'], pin);
+  assert.deepEqual(init.json.core, { spec: pin, pinned: true });
+  assert.ok(init.json.next.includes(BINARY), init.json.next);
+});
+
+// spec: core-executable / Version of the executable
+test('version reports the executable, its path and the workspace pin\'s release', executableOnly, async t => {
+  const m = await machine(t);
+  const workspace = await workspaceIn(m);
+  const own = await m.run(['--root', workspace, 'version']);
+  assert.deepEqual(own.json, { version: VERSION, runtime: 'executable', executable: BINARY, pin: `github:fayedintoyou/context-kit#v${VERSION}`, release: VERSION });
+  await pinTo(workspace, `github:fayedintoyou/context-kit#${'a'.repeat(40)}`);
+  assert.equal((await m.run(['--root', workspace, 'version'])).json.release, 'unreleased');
+});
+
+// spec: core-executable / Pinned release downloaded
+test('a pinned release is downloaded once, checked and stored, and the install runs as it', executableOnly, async t => {
+  const m = await machine(t, { agents: ['claude'] });
+  const workspace = await workspaceIn(m);
+  await pinTo(workspace, 'github:fayedintoyou/context-kit#v9.9.9');
+  const server = await releaseServer(t, await release(m, '9.9.9'));
+  const extra = { CONTEXT_KIT_RELEASE_URL: server.url };
+  for (const round of [1, 2]) {
+    const installed = await m.run(['--root', workspace, 'agents', 'install', '--agent', 'claude'], { extra });
+    assert.equal(installed.code, 0, `${round}: ${installed.stderr}`);
+  }
+  const stored = storedAt(m, '9.9.9');
+  assert.equal(await sha256(stored), await sha256(BINARY));
+  const adds = (await m.calls()).filter(call => call.args.includes('add'));
+  assert.ok(adds.length >= 2 && adds.every(call => call.args[call.args.indexOf('--') + 1] === stored), JSON.stringify(adds));
+  assert.equal(server.requests[`/v9.9.9/${asset}`], 1);
+});
+
+// spec: core-executable / Checksum mismatch
+test('an asset that does not match SHA256SUMS is refused and nothing is stored or installed', executableOnly, async t => {
+  const m = await machine(t);
+  const workspace = await workspaceIn(m);
+  await pinTo(workspace, 'github:fayedintoyou/context-kit#v9.9.9');
+  const server = await releaseServer(t, await release(m, '9.9.9', 'f'.repeat(64)));
+  const refused = await m.run(['--root', workspace, 'agents', 'install', '--agent', 'claude'], { extra: { CONTEXT_KIT_RELEASE_URL: server.url } });
+  assert.equal(refused.code, 1);
+  assert.equal(refused.error.code, 'CHECKSUM_MISMATCH', refused.stderr);
+  assert.deepEqual(await readdir(dirname(storedAt(m, '9.9.9'))).catch(() => []), []);
+  assert.equal(await exists(join(m.env.CLAUDE_CONFIG_DIR, 'skills')), false);
+  assert.equal(await exists(m.env.XDG_BIN_HOME), false);
+});
+
+// Setup stores the release before it creates the workspace, so a refused download leaves none;
+// what init would refuse is still reported first.
+test('setup whose release cannot be installed leaves no workspace, and reports a taken target first', executableOnly, async t => {
+  const m = await machine(t);
+  const server = await releaseServer(t, await release(m, '9.9.9', 'f'.repeat(64)));
+  const extra = { CONTEXT_KIT_RELEASE_URL: server.url };
+  const workspace = join(m.base, 'workspace');
+  const refused = await m.run(['setup', workspace, '--kit', 'github:fayedintoyou/context-kit#v9.9.9', '--agent', 'claude'], { extra });
+  assert.equal(refused.error.code, 'CHECKSUM_MISMATCH', refused.stderr);
+  assert.equal(await exists(workspace), false);
+  await mkdir(workspace);
+  const taken = await m.run(['setup', workspace, '--kit', 'github:fayedintoyou/context-kit#v9.9.9', '--agent', 'claude'], { extra });
+  assert.equal(taken.error.code, 'WORKSPACE_EXISTS', taken.stderr);
+  assert.equal(server.requests[`/v9.9.9/${asset}`], 1, 'no second download for a taken target');
+});
+
+// spec: core-executable / Install from a download
+test('agents install from a download stores it and points entry points at the stored copy', executableOnly, async t => {
+  const m = await machine(t, { agents: ['claude'] });
+  const download = join(m.base, 'Downloads', WINDOWS ? 'context-kit.exe' : 'context-kit');
+  await mkdir(dirname(download));
+  await copyFile(BINARY, download);
+  const workspace = join(m.base, 'workspace');
+  assert.equal((await m.run(['init', workspace])).code, 0);
+  const installed = await exec(download, ['--root', workspace, 'agents', 'install', '--agent', 'claude'], { env: m.env });
+  assert.ok(JSON.parse(installed.stdout).results.length);
+  const stored = storedCore(m.env);
+  assert.equal(await sha256(stored), await sha256(download));
+  const add = (await m.calls()).find(call => call.args.includes('add'));
+  assert.equal(add.args[add.args.indexOf('--') + 1], stored);
+  const launcher = await readFile(join(m.env.XDG_BIN_HOME, 'context-kit'), 'utf8');
+  assert.ok(launcher.includes(quote(stored)) && !launcher.includes(download), launcher);
+});
+
+// spec: core-executable / Pinned to a commit
+test('a workspace pinned to a commit is refused CORE_UNRELEASED before anything is written', executableOnly, async t => {
+  const m = await machine(t);
+  const workspace = await workspaceIn(m);
+  await pinTo(workspace, `github:fayedintoyou/context-kit#${'b'.repeat(40)}`);
+  const refused = await m.run(['--root', workspace, 'agents', 'install', '--agent', 'claude']);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.error.code, 'CORE_UNRELEASED', refused.stderr);
+  assert.match(refused.error.message, /npm install/);
+  assert.equal(await exists(join(m.env.CLAUDE_CONFIG_DIR, 'skills')), false);
+  assert.equal(await exists(m.env.XDG_BIN_HOME), false);
+  assert.equal(await exists(join(workspace, '.state')), false);
+});
+
+// spec: agent-installation / Create with the executable
+test('setup from the executable creates a workspace pinned to its release with no npm or node', executableOnly, async t => {
+  const m = await machine(t, { agents: ['claude'] });
+  const workspace = join(m.base, 'workspace');
+  const setup = await m.run(['setup', workspace, '--agent', 'claude']);
+  assert.equal(setup.code, 0, setup.stderr);
+  const stored = storedCore(m.env);
+  assert.equal(setup.json.core, stored);
+  assert.equal(JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8')).dependencies['context-kit'], `github:fayedintoyou/context-kit#v${VERSION}`);
+  assert.ok(await exists(stored));
+  assert.ok((await readFile(join(m.env.XDG_BIN_HOME, 'context-kit'), 'utf8')).includes(quote(stored)));
+  const add = (await m.calls()).find(call => call.args.includes('add'));
+  assert.equal(add.args[add.args.indexOf('--') + 1], stored);
+  assert.equal(await exists(join(workspace, 'node_modules')), false);
+});
+
+// A workspace repository made by the executable, pushed to a bare repository as its source.
+async function source(m, pin) {
+  const workspace = await workspaceIn(m, 'origin-workspace');
+  if (pin) await pinTo(workspace, pin);
+  const git = (...args) => exec('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: workspace, env: m.env });
+  await git('init', '-q', '-b', 'main');
+  await git('add', '.');
+  await git('commit', '-qm', 'Workspace');
+  const bare = join(m.base, 'workspace.git');
+  await exec('git', ['clone', '-q', '--bare', workspace, bare], { env: m.env });
+  return bare;
+}
+
+// spec: agent-installation / Join with the executable
+test('setup --from with the executable installs the clone by the stored executable, with no npm, node or network', executableOnly, async t => {
+  const m = await machine(t, { agents: ['claude'] });
+  const bare = await source(m);
+  const target = join(m.base, 'joined');
+  const joined = await m.run(['setup', '--from', bare, target, '--agent', 'claude'], { extra: { CONTEXT_KIT_RELEASE_URL: 'http://127.0.0.1:9' } });
+  assert.equal(joined.code, 0, joined.stderr);
+  assert.equal(joined.json.clone, 'cloned');
+  assert.equal(joined.json.core, storedCore(m.env));
+  assert.ok(joined.json.agents.results.some(item => item.kind === 'skill' && item.action === 'installed'));
+  assert.ok(Array.isArray(joined.json.repos.recorded) && Array.isArray(joined.json.repos.missing), JSON.stringify(joined.json.repos));
+  const add = (await m.calls()).find(call => call.args.includes('add'));
+  assert.deepEqual(add.args.slice(add.args.indexOf('--') + 1, add.args.indexOf('--') + 4), [storedCore(m.env), 'mcp', '--root']);
+});
+
+// spec: agent-installation / Join a workspace pinned to a commit
+test('setup --from with the executable keeps the clone of a commit-pinned workspace and fails CORE_UNRELEASED', executableOnly, async t => {
+  const m = await machine(t);
+  const bare = await source(m, `github:fayedintoyou/context-kit#${'c'.repeat(40)}`);
+  const target = join(m.base, 'joined');
+  const refused = await m.run(['setup', '--from', bare, target, '--agent', 'claude']);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.error.code, 'CORE_UNRELEASED', refused.stderr);
+  assert.match(refused.error.message, /re-pin/);
+  assert.ok(await exists(join(target, 'context-kit.json')), 'the clone is kept');
+  assert.equal(await exists(join(m.env.CLAUDE_CONFIG_DIR, 'skills')), false);
+  assert.equal(await exists(m.env.XDG_BIN_HOME), false);
 });

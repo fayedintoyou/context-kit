@@ -38,14 +38,13 @@ Agreed defaults, 2026-10-17:
   person promotes and verifies them.
 - A concept with no `stale_after` and no matching freshness rule is read directly;
   stricter rules are set per type.
-- The CLI stays in Node while the official MCP SDK and OpenSpec are Node and the
-  end-to-end tests pin behavior. Context Kit already runs unchanged under Bun.
-  When teammates install it for federation, ship a single executable with
-  `bun build --compile` (rather than a Go port), after embedding the core's own
-  files and giving the OpenSpec adapter a runtime that works inside the binary.
-- Installs use the npx installer (`setup`, `agents install`); native plugin
-  marketplaces are an option for distribution later (Codex also reads
-  Claude-format marketplaces).
+- The core is written for Node, and the same source ships as a single executable built
+  with `bun build --compile` (done: `single-binary`, [releases](release.md)). It
+  carries its own files and a bundled OpenSpec, so a new machine needs no Node.js, and
+  the end-to-end suite runs against both.
+- Installs use `setup` and `agents install`, from the executable or with npx. Both
+  follow the workspace's release pin. Native plugin marketplaces are an option for
+  distribution later (Codex also reads Claude-format marketplaces).
 
 ## Later
 

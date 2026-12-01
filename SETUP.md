@@ -17,20 +17,20 @@ Each step gives the command for each shell where they differ.
 
 ## 1. Prerequisites
 
-You need Node.js 22 or newer, git, and the GitHub CLI (`gh`) for a private
-workspace. Check what is there: `node --version`, `git --version`, `gh --version`.
-Install only what is missing or older; a message that a package is already
+Context Kit is one executable, so the machine needs no Node.js. You need git, and the
+GitHub CLI (`gh`) for a private workspace. Check what is there: `git --version`, `gh
+--version`. Install only what is missing; a message that a package is already
 installed is fine.
 
-- **macOS:** `brew install node git gh`
+- **macOS:** `xcode-select --install` for git if `git --version` offers it, and `brew
+  install gh`.
 - **Linux:** git and gh from the distribution's packages (or GitHub's own package
-  repository for gh), and Node from them too when it is 22 or newer, otherwise from
-  nvm.
+  repository for gh). The executable runs on 64-bit glibc systems: `uname -m` says
+  `x86_64` or `aarch64`, which a Raspberry Pi with a 64-bit OS does too.
 - **Windows:** one package at a time, with the agreements accepted so winget doesn't
   stop to ask. The commands are the same in PowerShell and Git Bash:
 
   ```powershell
-  winget install --exact --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
   winget install --exact --id Git.Git --accept-source-agreements --accept-package-agreements
   winget install --exact --id GitHub.cli --accept-source-agreements --accept-package-agreements
   ```
@@ -47,16 +47,13 @@ installed is fine.
   step, every time until the agent restarts:
 
   ```powershell
-  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User'); node --version
+  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User'); git --version
   ```
 
   Without PowerShell (Git Bash only) there is no such reload: stop here and ask the
   person to restart the agent, then continue at step 2. When an app started the
   agent (a desktop app, an IDE, or an agent manager such as T3 Code), a new session
   inherits that app's `PATH`, so they need to quit and reopen the app itself.
-
-  In Windows PowerShell 5.1 always run `npx.cmd` and `npm.cmd`, never `npx` or
-  `npm`: the default execution policy blocks their `.ps1` scripts.
 
 After installing, on any system, run the version checks again (with the `PATH` reload
 in PowerShell). If a tool is still missing, its install didn't finish, often because
@@ -91,43 +88,65 @@ $env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'never'; git ls-remote <w
 It prints commit hashes. If it fails, sign-in is not finished: ask again rather than
 working around it.
 
-## 3. One command
+## 3. Download Context Kit and run it
 
-Join the existing workspace, into `~/<repository name>` (add a directory after the
-URL to put it elsewhere):
+One command per shell: it downloads this machine's executable and the release's
+checksums into a new temporary directory, checks the executable against its line in
+`SHA256SUMS`, and only then runs it. Run it as one command, since many agents don't
+keep shell variables between commands. If the checksum doesn't match, the command
+stops before running anything: tell the person, and never work around it.
+
+macOS and Linux (and Git Bash on Windows). This joins the existing workspace, into
+`~/<repository name>` (add a directory after the URL to put it elsewhere):
 
 ```sh
-npx -y github:fayedintoyou/context-kit setup --from <workspace-git-url> --agent claude,codex
+cd "$(mktemp -d)" && case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) a=context-kit-darwin-arm64 ;;
+  Darwin-x86_64) a=context-kit-darwin-x64 ;;
+  Linux-aarch64|Linux-arm64) a=context-kit-linux-arm64 ;;
+  Linux-x86_64) a=context-kit-linux-x64 ;;
+  MINGW*-x86_64|MSYS*-x86_64) a=context-kit-windows-x64.exe ;;
+  *) echo "No Context Kit executable for $(uname -s) $(uname -m)" >&2; false ;;
+esac && u=https://github.com/fayedintoyou/context-kit/releases/download/v0.2.0 &&
+curl -fsSLO "$u/$a" && curl -fsSLO "$u/SHA256SUMS" &&
+want=$(grep " $a\$" SHA256SUMS | cut -d' ' -f1) &&
+{ [ -n "$want" ] || { echo "SHA256SUMS lists no $a" >&2; false; }; } &&
+have=$( (sha256sum "$a" 2>/dev/null || shasum -a 256 "$a") | cut -d' ' -f1) &&
+{ [ "$want" = "$have" ] || { echo "checksum mismatch for $a" >&2; false; }; } &&
+chmod +x "$a" && ./"$a" setup --from <workspace-git-url> --agent claude,codex
 ```
 
 In PowerShell:
 
 ```powershell
-npx.cmd -y github:fayedintoyou/context-kit setup --from <workspace-git-url> --agent 'claude,codex'
+$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
+$d = Join-Path $env:TEMP "context-kit-$(Get-Random)"; New-Item -ItemType Directory $d | Out-Null; Set-Location $d
+$a = 'context-kit-windows-x64.exe'; $u = 'https://github.com/fayedintoyou/context-kit/releases/download/v0.2.0'
+Invoke-WebRequest -UseBasicParsing "$u/$a" -OutFile $a; Invoke-WebRequest -UseBasicParsing "$u/SHA256SUMS" -OutFile SHA256SUMS
+$want = ((Get-Content SHA256SUMS | Where-Object { $_ -match " $([regex]::Escape($a))$" }) -split '\s+')[0]
+$have = (Get-FileHash $a -Algorithm SHA256).Hash.ToLower()
+if (-not $want -or $want -ne $have) { throw "checksum mismatch for $a" }
+& ".\$a" setup --from <workspace-git-url> --agent 'claude,codex'
 ```
 
-With no workspace yet, create one instead:
-
-```sh
-npx -y github:fayedintoyou/context-kit setup ~/context --agent claude,codex
-```
-
-In PowerShell, which doesn't expand `~` for other programs:
-
-```powershell
-npx.cmd -y github:fayedintoyou/context-kit setup "$HOME\context" --agent 'claude,codex'
-```
+With no workspace yet, run the same command with its last part changed to create one:
+`./"$a" setup ~/context --agent claude,codex`, or in PowerShell, which doesn't expand
+`~` for other programs, `& ".\$a" setup "$HOME\context" --agent 'claude,codex'`.
 
 PowerShell reads an unquoted `claude,codex` as two arguments, so keep the quotes
 there. Name the agents the person uses in `--agent`: `claude`, `codex`, `gemini`,
-`copilot`, `cursor` or `all`. Running the same `setup --from` again is safe: it
+`copilot`, `cursor` or `all`. Running the same command again is safe: `setup --from`
 reuses the clone and repairs the install.
+
+Setup copies the executable into the person's data directory (the store), and everything it installs runs that
+copy, so the download can be deleted afterwards. Never save the executable as
+`~/.local/bin/context-kit`: that is where the launcher goes.
 
 ## 4. Read the result
 
 The command prints one JSON object. Check:
 
-- `clone` is `cloned` or `reused`, and `core` names the npm command it ran.
+- `clone` is `cloned` or `reused`, and `core` is the stored executable that installed it.
 - In `agents.results`, items are `installed`, `updated` or `unchanged`, or
   `unsupported` where an agent has no such feature (Codex has no command guard).
   Report any `failed`, `conflict`, `refused`, `edited`, `kept` or `skipped` item to
@@ -136,9 +155,15 @@ The command prints one JSON object. Check:
 - In `repos`, `recorded` lists the checkouts found on this machine, and `missing`
   the registered repositories that aren't here, each with its `repos clone` command.
 
-On an error the JSON is on stderr as `{"error": {"code", "message"}}`. `TARGET_EXISTS`
-means the directory holds something else: ask the person where the workspace should
-go, and pass that directory.
+On an error the JSON is on stderr as `{"error": {"code", "message"}}`:
+
+- `TARGET_EXISTS`: the directory holds something else. Ask the person where the
+  workspace should go, and pass that directory.
+- `CORE_UNRELEASED`: the workspace pins a core commit rather than a release, which only
+  npm installs. The clone is kept. Either use "With Node.js instead" below, or ask the
+  person to re-pin the workspace to a release on a machine with Node (`docs/release.md`).
+- `CHECKSUM_MISMATCH` or `DOWNLOAD_FAILED`: the pinned release couldn't be fetched
+  intact. Nothing was installed; stop and tell the person.
 
 ## 5. Put the launcher on PATH
 
@@ -156,22 +181,22 @@ person's own terminal.
 
 ## 6. Verify
 
-From the workspace directory (the result's `root`):
+With the launcher (from step 5; use its full path if it isn't on `PATH` yet):
 
 ```sh
-npm run agents -- status
-npm run hub -- repos
+~/.local/bin/context-kit agents status
+~/.local/bin/context-kit repos
 ```
 
 In PowerShell:
 
 ```powershell
-npm.cmd run agents -- status
-npm.cmd run hub -- repos
+& "$HOME\.local\bin\context-kit.cmd" agents status
+& "$HOME\.local\bin\context-kit.cmd" repos
 ```
 
-Every `status` item should be `installed`. If one isn't, run
-`npm run agents -- install` (`npm.cmd` in PowerShell) and read its result as in step 4.
+Every `status` item should be `installed`. If one isn't, run `context-kit agents install`
+the same way and read its result as in step 4.
 
 ## 7. Restart the agents
 
@@ -187,13 +212,27 @@ listed when the workspace registers repositories, and the workspace's MCP server
 Clone only what the person asks for:
 
 ```sh
-npm run hub -- repos setup --clone room,studio
+~/.local/bin/context-kit repos setup --clone room,studio
 ```
 
-In PowerShell, `npm.cmd run hub -- repos setup --clone 'room,studio'`.
+In PowerShell, `& "$HOME\.local\bin\context-kit.cmd" repos setup --clone 'room,studio'`.
 
-`npm run hub -- repos setup --ask` asks about each one still missing instead. It
-waits for answers at the terminal, so it is for the person to run, not the agent.
+`context-kit repos setup --ask` asks about each one still missing instead. It waits for
+answers at the terminal, so it is for the person to run, not the agent.
+
+## With Node.js instead
+
+A machine that already has Node.js 22 or newer can run the same setup with `npx`, and a
+workspace pinned to a core commit needs it:
+
+```sh
+npx -y github:fayedintoyou/context-kit#v0.2.0 setup --from <workspace-git-url> --agent claude,codex
+```
+
+In Windows PowerShell 5.1 run `npx.cmd`, never `npx`: the default execution policy
+blocks its `.ps1` script. The workspace's own pin decides the core it installs either way.
+Afterwards, `npm run agents -- status` in the workspace (`npm.cmd` in PowerShell) checks
+the install.
 
 ## Phones and other machines
 
@@ -202,8 +241,9 @@ remote`.
 
 ## Don't
 
-- Don't install Context Kit globally (`npm install -g`) or copy its skills by hand:
-  the workspace pins the core, and `agents install` keeps track of what it wrote.
+- Don't install Context Kit globally (`npm install -g`), put the downloaded executable
+  on `PATH`, or copy its skills by hand: the workspace pins the core, and `agents
+  install` keeps track of what it wrote.
 - Don't commit tokens, `.env` files or anything under `.state/` to the workspace.
 - Don't edit the installed skills or the launcher: `agents install` rewrites them,
   and reports edited copies instead of replacing them.

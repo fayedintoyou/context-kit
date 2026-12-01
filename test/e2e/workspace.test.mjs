@@ -13,7 +13,7 @@ const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
 // Isolated XDG dirs keep the user's OpenSpec registry untouched; CONTEXT_KIT_ROOT is cleared so only --root selects.
 async function fixture(t) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-cli-')));
-  t.after(() => rm(base, { recursive: true, force: true }));
+  t.after(() => rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
   const env = { ...process.env, XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config'),
     OPENSPEC_TELEMETRY: '0', DO_NOT_TRACK: '1', OPENSPEC_NO_UPDATE_CHECK: '1' };
   delete env.CONTEXT_KIT_ROOT;

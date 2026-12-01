@@ -106,7 +106,8 @@ Tests start the kit through `test/e2e/support/core.mjs`, never `bin/*.mjs` direc
 - `kitHub`, `kitMcp` and `kitGuard` are `{ file, args }` pairs for the CLI, the MCP server
   and the tripwire: this checkout under Node, or the executable named by
   `CONTEXT_KIT_TEST_BINARY`.
-- `installedCommand(name)` is the command `agents install` writes for an entry point.
+- `installedCommand(name, env)` is the command `agents install` writes for an entry
+  point (see below).
 - `executableOnly` marks the `core-executable` scenarios and the executable's
   `agent-installation` ones. Their evidence is the required `executable` job in
   `.github/workflows/checks.yml`, which builds the Linux x64 executable and runs the whole
@@ -124,6 +125,16 @@ Tests start the kit through `test/e2e/support/core.mjs`, never `bin/*.mjs` direc
   - `archival`: *SIGINT/SIGTERM during a rehearsal …*: a Node preload slows OpenSpec.
   - `merge-guard`: *workspaces run from the same core share one guard entry*: the
     executable gives each workspace its own entry (`Tripwire per workspace`).
+  - `instance`: *init pins the core repository …*: the executable pins its own release
+    (`New workspace pin`).
+  - `instance`: *version under Node …* and *a clean checkout of the core at its release
+    tag …*: Node itself.
+  - `instance`: *setup from an installed copy …*: setup by npm.
+
+  From the executable, `agents install` runs from the store under the test's data
+  directory, so tests that check a written command compare it with
+  `installedCommand(name, env)`. That is the stored executable (`storedCore(env)`) once an
+  install has put it there, and the executable under test until then.
 
   A few tests start Node on purpose, and pass either way:
   - an npm-installed second core
