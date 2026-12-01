@@ -58,6 +58,10 @@ installed is fine.
   In Windows PowerShell 5.1 always run `npx.cmd` and `npm.cmd`, never `npx` or
   `npm`: the default execution policy blocks their `.ps1` scripts.
 
+After installing, on any system, run the version checks again (with the `PATH` reload
+in PowerShell). If a tool is still missing, its install didn't finish, often because
+an approval prompt is still waiting: stop and ask the person rather than continuing.
+
 ## 2. Sign in (the person does this)
 
 Skip this step for a public workspace. Context Kit itself is public and needs no
@@ -71,10 +75,17 @@ gh auth login
 gh auth setup-git
 ```
 
-When they say it is done, check that the workspace can be read:
+When they say it is done, check that the workspace can be read, without letting git
+open a sign-in prompt of its own:
 
 ```sh
-git ls-remote <workspace-git-url>
+GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git ls-remote <workspace-git-url>
+```
+
+In PowerShell:
+
+```powershell
+$env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'never'; git ls-remote <workspace-git-url>
 ```
 
 It prints commit hashes. If it fails, sign-in is not finished: ask again rather than
