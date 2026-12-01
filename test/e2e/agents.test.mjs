@@ -403,7 +403,7 @@ test('setup --from into a clone of the same source reuses it and repairs the ins
 
 // spec: agent-installation / Occupied target
 test('setup --from refuses a directory holding something else, before writing and without the source\'s credentials', async t => {
-  const { base, run } = await fixture(t);
+  const { base, env, run } = await fixture(t);
   const target = join(base, 'occupied');
   await mkdir(target);
   await writeFile(join(target, 'keep.txt'), 'mine');
@@ -420,6 +420,13 @@ test('setup --from refuses a directory holding something else, before writing an
   const other = await gitCheckout(join(base, 'other'), 'https://github.com/me/other.git');
   await writeFile(join(other, 'README.md'), 'other');
   assert.equal((await run(['setup', '--from', source, other])).error.code, 'TARGET_EXISTS');
+  // The default directory is named from the source's clean form, so a token in its query never
+  // names it either.
+  await mkdir(join(env.HOME, 'context'));
+  await writeFile(join(env.HOME, 'context/keep.txt'), 'mine');
+  const named = await run(['setup', '--from', 'https://git.example.invalid/me/context.git?private_token=SECRET-TOKEN-456']);
+  assert.deepEqual([named.error.code, named.error.details.path], ['TARGET_EXISTS', join(env.HOME, 'context')]);
+  assert.ok(!JSON.stringify(named).includes('SECRET-TOKEN'), JSON.stringify(named));
 });
 
 const repository = (workspace, name, fields) => writeFile(join(workspace, 'hubs/personal', `${name}.md`),

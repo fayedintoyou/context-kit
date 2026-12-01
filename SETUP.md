@@ -17,6 +17,8 @@ Each step gives the command for each shell where they differ.
 
 You need Node.js 22 or newer, git, and the GitHub CLI (`gh`) for a private
 workspace. Check what is there: `node --version`, `git --version`, `gh --version`.
+Install only what is missing or older; a message that a package is already
+installed is fine.
 
 - **macOS:** `brew install node git gh`
 - **Linux:** git and gh from the distribution's packages (or GitHub's own package

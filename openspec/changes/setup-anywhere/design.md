@@ -113,7 +113,8 @@ Observed on the owner's Windows PC (2026-11-30):
    imperative steps with copyable commands per OS:
    1. Install prerequisites:
       - macOS: `brew install node git gh`.
-      - Windows: `winget install OpenJS.NodeJS.LTS Git.Git GitHub.cli`. An agent
+      - Windows: one `winget install --exact --id <package>` per package (Node LTS,
+        Git, GitHub CLI) with the agreements accepted. An agent
         can't reopen its own shell, so in PowerShell the next steps reload `PATH`
         from the registry first, or the agent stops and asks the user to restart it
         (calling `npx.cmd` by full path would leave npm and git off `PATH`). Windows PowerShell 5.1 blocks `npx.ps1`, so steps use
