@@ -115,9 +115,11 @@ test('a bunfig.toml preload and a .env in the directory never reach the executab
   const marker = join(m.base, 'MARKER');
   const preload = join(m.base, 'preload.js');
   await writeFile(preload, `require('node:fs').writeFileSync(${JSON.stringify(marker)}, process.env.PLANTED ?? 'ran');\n`);
+  // A loaded .env would move the core's files to its XDG_DATA_HOME.
+  const planted = join(m.base, 'planted-data');
   for (const directory of [m.base, repo]) {
     await writeFile(join(directory, 'bunfig.toml'), `preload = [${JSON.stringify(preload)}]\n`);
-    await writeFile(join(directory, '.env'), 'PLANTED=yes\n');
+    await writeFile(join(directory, '.env'), `PLANTED=yes\nXDG_DATA_HOME=${planted}\n`);
   }
   await exec('git', ['init', '-q'], { cwd: repo });
   assert.equal((await m.run(['list'])).code, 0);
@@ -126,6 +128,8 @@ test('a bunfig.toml preload and a .env in the directory never reach the executab
   assert.equal(specs.code, 0, specs.stderr);
   assert.deepEqual(specs.json.specs.map(spec => spec.id), ['demo']);
   assert.equal(await exists(marker), false, 'the preload never ran');
+  assert.equal(await exists(planted), false, 'no .env was loaded');
+  assert.ok(await exists(join(m.env.XDG_DATA_HOME, 'context-kit', 'core')));
 });
 
 // spec: core-executable / Unwritable data directory
@@ -200,8 +204,10 @@ test('agents install from the executable points every entry point at it', execut
   assert.deepEqual(adds.map(call => [call.agent, call.args.slice(call.args.indexOf('--') + 1)]), [['claude', server], ['codex', server]]);
   const settings = JSON.parse(await readFile(join(m.env.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8'));
   assert.deepEqual(settings.hooks.PreToolUse.map(entry => entry.hooks[0].command), [[BINARY, 'merge-guard', '--root', workspace].map(quote).join(' ')]);
-  const hook = await readFile(join(workspace, '.git', 'hooks', 'post-merge'), 'utf8');
-  assert.ok(hook.includes(`${quote(BINARY)} --root ${quote(workspace)} repos sync`), hook);
+  for (const name of ['post-merge', 'post-rewrite']) {
+    const hook = await readFile(join(workspace, '.git', 'hooks', name), 'utf8');
+    assert.ok(hook.includes(`${quote(BINARY)} --root ${quote(workspace)} repos sync`), hook);
+  }
   const elsewhere = join(m.base, 'elsewhere');
   await mkdir(elsewhere);
   const launcher = join(m.env.XDG_BIN_HOME, WINDOWS ? 'context-kit.cmd' : 'context-kit');
@@ -244,4 +250,22 @@ test('once the executable is gone the launcher fails LAUNCHER_BROKEN and the reg
   assert.ok(error.message.includes(copy), error.message);
   const status = await exec(BINARY, ['--root', workspace, 'agents', 'status'], { env: m.env });
   assert.deepEqual(JSON.parse(status.stdout).items.filter(item => item.kind === 'mcp').map(item => item.state), ['broken']);
+});
+
+// The executable saved where the launcher goes is never replaced by it, even with --force:
+// that launcher would run itself.
+test('agents install refuses to write the launcher over the executable running it', executableOnly, async t => {
+  const m = await machine(t);
+  await mkdir(m.env.XDG_BIN_HOME, { recursive: true });
+  const saved = join(m.env.XDG_BIN_HOME, WINDOWS ? 'context-kit.exe' : 'context-kit');
+  await copyFile(BINARY, saved);
+  const workspace = join(m.base, 'workspace');
+  assert.equal((await m.run(['init', workspace])).code, 0);
+  const before = await readFile(saved);
+  for (const args of [[], ['--force']]) {
+    const result = await exec(saved, ['--root', workspace, 'agents', 'install', '--agent', 'claude', ...args], { env: m.env });
+    const launcher = JSON.parse(result.stdout).results.find(item => item.kind === 'launcher' && item.path === saved);
+    if (!WINDOWS) assert.deepEqual([launcher.action, launcher.code], ['refused', 'LAUNCHER_IS_CORE'], result.stdout);
+  }
+  assert.ok((await readFile(saved)).equals(before), 'the executable is unchanged');
 });

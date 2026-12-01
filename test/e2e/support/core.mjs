@@ -2,11 +2,13 @@
 // CONTEXT_KIT_TEST_BINARY names one, the single executable built from it
 // (scripts/build-binary.mjs). Each entry point is `{ file, args }`, spread into a spawn:
 // `exec(kitHub.file, [...kitHub.args, '--root', root, 'list'])`.
+import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const kit = fileURLToPath(new URL('../../../', import.meta.url));
-export const BINARY = process.env.CONTEXT_KIT_TEST_BINARY ? resolve(process.env.CONTEXT_KIT_TEST_BINARY) : null;
+// Real path: the executable reports its own path with symlinks resolved.
+export const BINARY = process.env.CONTEXT_KIT_TEST_BINARY ? realpathSync(resolve(process.env.CONTEXT_KIT_TEST_BINARY)) : null;
 
 const entry = name => BINARY
   ? { file: BINARY, args: name === 'hub' ? [] : [name] }

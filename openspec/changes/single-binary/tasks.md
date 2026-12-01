@@ -2,8 +2,8 @@
 
 ## 1. The executable (slice `executable`)
 
-- [x] 1.1 Add `test/e2e/support/core.mjs` (`hub`, `mcp` and `guard` as `{ file, args }`,
-  `installedEntry(name, env)`, `executableOnly`, `nodeOnly(reason)`). Move every e2e
+- [x] 1.1 Add `test/e2e/support/core.mjs` (`kitHub`, `kitMcp` and `kitGuard` as `{ file,
+  args }`, `installedCommand(name)`, `executableOnly`, `nodeOnly(reason)`). Move every e2e
   spawn of the kit's entry points onto it, along with every assertion on a written
   command. Verify that `npm test` stays green under Node with no scenario links
   changed.
@@ -52,7 +52,7 @@
   `CONTEXT_KIT_TEST_BINARY=dist/context-kit-<host> npm test` must be green on macOS. Mark
   the preload and npm-path tests `nodeOnly` with reasons, and list them in
   `docs/testing.md`.
-- [ ] 1.6 Add the `executable` job to `.github/workflows/checks.yml` (`setup-bun` from
+- [x] 1.6 Add the `executable` job to `.github/workflows/checks.yml` (`setup-bun` from
   `.bun-version`, build the `linux-x64` baseline, run the suite with
   `CONTEXT_KIT_TEST_BINARY`), and add it to `.context-kit/landing.json`. Verify that the
   job is green on the slice's PR.

@@ -439,6 +439,13 @@ pre-release, but `latest` skips pre-releases. Promotion and doc bumps are in
   linux-arm64 build is tested on GitHub's arm64 runner (4K pages). The parent session
   should run a dev build's `version` and `specs list` on the Pi (with `uname -m` and
   `getconf PAGESIZE`) before the tag. That is task 3.0.
+- [Switching one workspace between Node and the executable leaves the old runtime's
+  tripwire entry behind, unrecorded] → It still denies raw merges, so it is a harmless
+  duplicate, and Node's own install still owns and removes it. `docs/release.md` names it
+  among the steps for switching runtimes. Cleaning it up automatically is left for later.
+- [The executable saved as `~/.local/bin/context-kit`, the launcher's path] → `agents
+  install` refuses `LAUNCHER_IS_CORE`, even with `--force`. Replacing it would leave a
+  launcher that runs itself.
 - [`BUN_BE_BUN=1` leaking to other children] → It is set only in the OpenSpec child's
   environment, never in `process.env`.
 - [The core directories and stored versions accumulate] → Each core directory is about

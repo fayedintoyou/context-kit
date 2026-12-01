@@ -125,8 +125,11 @@ Tests start the kit through `test/e2e/support/core.mjs`, never `bin/*.mjs` direc
   - `merge-guard`: *workspaces run from the same core share one guard entry*: the
     executable gives each workspace its own entry (`Tripwire per workspace`).
 
-  A few tests start Node on purpose (an npm-installed second core, the `openspec`
-  workflow's `node bin/hub.mjs`, a preloaded install killed midway); they pass either way.
+  A few tests start Node on purpose, and pass either way:
+  - an npm-installed second core
+  - the `openspec` workflow's `node bin/hub.mjs`
+  - a preloaded install killed midway
+  - the wide `repos scan` with `--stack-size=100`
 
 ## Manual checks
 

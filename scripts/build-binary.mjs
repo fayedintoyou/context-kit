@@ -26,8 +26,7 @@ const targets = values.target === 'all' ? TARGETS : (values.target ?? host).spli
 for (const target of targets) if (!TARGETS.includes(target)) throw new Error(`Unknown target ${target} (targets: ${TARGETS.join(', ')}, all)`);
 const out = resolve(values.out ?? join(root, 'dist'));
 const bun = process.env.BUN || 'bun';
-const windows = process.platform === 'win32';
-const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, encoding: 'utf8', shell: windows && file === bun, ...options });
+const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, encoding: 'utf8', ...options });
 
 const wanted = readFileSync(join(root, '.bun-version'), 'utf8').trim();
 const found = run(bun, ['--version']).trim();
@@ -44,16 +43,17 @@ mkdirSync(build, { recursive: true });
 const openspec = join(root, 'node_modules', '@fission-ai', 'openspec');
 run(bun, ['build', join(openspec, 'dist', 'cli', 'index.js'), '--target=bun', '--outfile', join(build, 'openspec.js')], { stdio: ['ignore', 'ignore', 'inherit'] });
 
+// Modes are 0755 or 0644 by the owner's execute bit, so the digest doesn't depend on the umask.
 const files = {};
-const add = (path, data, mode = 0o644) => { files[path.split('\\').join('/')] = { mode, data: data.toString('base64') }; };
-const walk = (from, to = from) => {
-  const path = join(root, from);
-  if (statSync(path).isDirectory()) {
-    for (const name of readdirSync(path).sort()) if (!name.startsWith('.')) walk(join(from, name), join(to, name));
-  } else add(to, readFileSync(path), statSync(path).mode & 0o777);
+const add = (path, data, executable = false) => { files[path.split('\\').join('/')] = { mode: executable ? 0o755 : 0o644, data: data.toString('base64') }; };
+const executable = path => process.platform !== 'win32' && Boolean(statSync(path).mode & 0o100);
+// The core's own files are what git tracks, never whatever else lies in the checkout.
+for (const path of run('git', ['ls-files', '-z', '--', ...CORE]).split('\0').filter(Boolean).sort()) add(path, readFileSync(join(root, path)), executable(join(root, path)));
+const walk = (from, to) => {
+  if (statSync(from).isDirectory()) for (const name of readdirSync(from).sort()) walk(join(from, name), join(to, name));
+  else add(to, readFileSync(from));
 };
-for (const path of CORE) walk(path);
-walk(relative(root, join(openspec, 'schemas')), join('vendor', 'schemas'));
+walk(join(openspec, 'schemas'), join('vendor', 'schemas'));
 add('vendor/openspec/package.json', readFileSync(join(openspec, 'package.json')));
 add('vendor/openspec/dist/cli/index.js', readFileSync(join(build, 'openspec.js')));
 // Empty: the OpenSpec child reads this instead of a bunfig.toml in the repository it runs in.
@@ -75,7 +75,8 @@ for (const target of targets) {
     '--no-compile-autoload-bunfig', '--no-compile-autoload-dotenv',
     join(build, 'entry.mjs'), '--outfile', join(out, assetName(target))], { stdio: ['ignore', 'ignore', 'inherit'] });
 }
-const sums = readdirSync(out).filter(name => TARGETS.some(target => name === assetName(target))).sort()
+// The executables this run built, not others a reused directory still holds.
+const sums = targets.map(assetName).sort()
   .map(name => `${createHash('sha256').update(readFileSync(join(out, name))).digest('hex')}  ${name}\n`).join('');
 writeFileSync(join(out, 'SHA256SUMS'), sums);
 rmSync(build, { recursive: true, force: true });
