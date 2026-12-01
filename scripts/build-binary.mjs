@@ -5,8 +5,7 @@
 // --release the version is stamped `<version>-dev.<commit>`, so a local or pull request build
 // is never taken for a release. The executable carries the core's own files (lib/runtime.mjs
 // writes them out on first run) and OpenSpec bundled into one script that it runs as Bun.
-// dist/SHA256SUMS lists every executable in the directory, in the format `sha256sum -c`
-// reads. Needs the Bun in .bun-version on PATH, or BUN naming it.
+// dist/SHA256SUMS lists the executables this run built, in the format `sha256sum -c` reads. Needs the Bun in .bun-version on PATH, or BUN naming it.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';

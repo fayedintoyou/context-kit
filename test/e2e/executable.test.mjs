@@ -115,14 +115,17 @@ test('a bunfig.toml preload and a .env in the directory never reach the executab
   const marker = join(m.base, 'MARKER');
   const preload = join(m.base, 'preload.js');
   await writeFile(preload, `require('node:fs').writeFileSync(${JSON.stringify(marker)}, process.env.PLANTED ?? 'ran');\n`);
-  // A loaded .env would move the core's files to its XDG_DATA_HOME.
+  // A loaded .env would move the core's files to its XDG_DATA_HOME, which is left unset for
+  // the first run: Bun never lets .env override a variable that is set. The OpenSpec child
+  // has no such observable variable, so its --no-env-file flag guards it alone.
   const planted = join(m.base, 'planted-data');
   for (const directory of [m.base, repo]) {
     await writeFile(join(directory, 'bunfig.toml'), `preload = [${JSON.stringify(preload)}]\n`);
     await writeFile(join(directory, '.env'), `PLANTED=yes\nXDG_DATA_HOME=${planted}\n`);
   }
   await exec('git', ['init', '-q'], { cwd: repo });
-  assert.equal((await m.run(['list'])).code, 0);
+  assert.equal((await m.run(['list'], { extra: { XDG_DATA_HOME: undefined } })).code, 0);
+  assert.ok(await exists(join(m.env.HOME, '.local', 'share', 'context-kit', 'core')), 'the core went to the default data directory');
   assert.equal((await m.run(['merge-guard'], { input: '{}' })).code, 0);
   const specs = await m.run(['--root', repo, 'specs', 'list'], { cwd: repo });
   assert.equal(specs.code, 0, specs.stderr);

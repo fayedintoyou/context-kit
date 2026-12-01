@@ -116,6 +116,8 @@
   Add `docs/release.md`, covering:
   - cutting and promoting releases, and never moving a tag
   - dev builds, and upgrading a pin on a machine with Node
+  - switching a workspace between Node and the executable, including the old runtime's
+    tripwire entry left behind
   - the trust model, with immutable releases as an owner setting
   - deferred work: digest pinning, pruning, and a pin-rewriting command
 
@@ -126,7 +128,8 @@
   - the launcher in place of `npm run` in steps 4, 6 and 8
   - not saving the download as `~/.local/bin/context-kit`
 
-  Keep the `npx` path as the alternative, pinned to `#v0.2.0`. Update README "Install", the `getting-started`
+  Keep the `npx` path as the alternative, pinned to `#v0.2.0`. Add troubleshooting rows
+  for `LAUNCHER_IS_CORE`, `CORE_FILES_UNWRITABLE` and `CORE_UNRELEASED`. Update README "Install", the `getting-started`
   and `addons-and-install` help references, and `docs/next.md`. Verify with `node
   bin/hub.mjs validate` and `test/e2e/help.test.mjs`, and check that every command in
   `SETUP.md` exists in the usage.
