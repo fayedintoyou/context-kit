@@ -254,6 +254,51 @@ test('--force replaces only this workspace\'s edited entry among reordered and f
   assert.deepEqual((await other.agents('status')).json.items.filter(item => item.kind === 'guard').map(item => item.state), ['installed']);
 });
 
+// spec: agent-installation / A new command replaces the old entry
+test('an entry the install wrote with an older command is replaced, not kept as edited', async t => {
+  const { workspace, user } = await machine(t);
+  const one = await workspace('one');
+  await one.agents('install', '--agent', 'claude');
+  const recordsFile = join(one.path, '.state', 'agents.json');
+  const guardStates = async () => (await one.agents('status')).json.items.filter(item => item.kind === 'guard').map(item => item.state);
+  const setGuard = async (entry, recorded) => {
+    const state = await json(recordsFile);
+    state.items.find(item => item.kind === 'guard').entry = recorded;
+    await writeFile(recordsFile, JSON.stringify(state, null, 2) + '\n');
+    const settings = await json(user);
+    settings.hooks.PreToolUse = [entry];
+    await writeFile(user, JSON.stringify(settings, null, 2) + '\n');
+  };
+  const current = (await json(user)).hooks.PreToolUse[0];
+
+  // As after a Node upgrade or a newer executable: the recorded entry runs another program
+  // (one that still exists, so it isn't cleared as a dead entry) than this core writes now.
+  const program = join(one.path, 'old-runtime', 'program');
+  await mkdir(dirname(program), { recursive: true });
+  await writeFile(program, '');
+  const older = { ...current, hooks: [{ ...current.hooks[0], command: current.hooks[0].command.replace(/^'[^']*'/, `'${program}'`) }] };
+  assert.notEqual(older.hooks[0].command, current.hooks[0].command);
+  await setGuard(older, older);
+  assert.deepEqual(guards((await one.agents('install', '--agent', 'claude')).json.results), [['claude', 'updated']]);
+  assert.deepEqual((await json(user)).hooks.PreToolUse, [current]);
+  assert.deepEqual(await guardStates(), ['installed']);
+
+  if (!BINARY) return;
+  // The switch itself: the executable finds the entry the npm install's Node core wrote, with no
+  // record of it, and replaces it; the same entry with a changed timeout is an edit, and is kept.
+  const script = join(one.path, 'node_modules', 'context-kit', 'bin', 'merge-guard.mjs');
+  await mkdir(dirname(script), { recursive: true });
+  await writeFile(script, '');
+  const nodeForm = { matcher: 'Bash', hooks: [{ type: 'command', command: `'${join(one.path, 'old-node', 'node')}' '${script}'` }] };
+  await setGuard(nodeForm, current);
+  assert.deepEqual(guards((await one.agents('install', '--agent', 'claude')).json.results), [['claude', 'updated']]);
+  assert.deepEqual((await json(user)).hooks.PreToolUse, [current]);
+  const timed = { ...nodeForm, hooks: [{ ...nodeForm.hooks[0], timeout: 5 }] };
+  await setGuard(timed, current);
+  assert.deepEqual(guards((await one.agents('install', '--agent', 'claude')).json.results), [['claude', 'edited']]);
+  assert.deepEqual((await json(user)).hooks.PreToolUse, [timed]);
+});
+
 // spec: agent-installation / Codex
 test('Codex is reported unsupported for the tripwire', async t => {
   const { workspace } = await machine(t);
