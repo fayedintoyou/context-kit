@@ -26,7 +26,7 @@ and Codex. Restart the agents afterwards. To create a workspace without installi
 With Node.js 22 or newer, `npx` runs the same setup:
 
 ```sh
-npx -y github:fayedintoyou/context-kit#v0.2.0 setup ~/context --addons reflect,review --agent claude,codex
+npx -y github:fayedintoyou/context-kit#v0.2.1 setup ~/context --addons reflect,review --agent claude,codex
 ```
 
 Already have a workspace on another machine? Join it here with one command (see
