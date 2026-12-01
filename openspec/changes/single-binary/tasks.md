@@ -136,7 +136,7 @@
 
 ## 3. Release
 
-- [ ] 3.0 Parent session, before promoting the pre-release: on the Raspberry Pi, run a `linux-arm64`
+- [x] 3.0 Parent session, before promoting the pre-release: on the Raspberry Pi, run a `linux-arm64`
   executable from the `release.yml` artifacts (`version`, `help`, and `specs list` in a
   repository with specs). Record `uname -m` and `getconf PAGESIZE`. Verify that the
   commands succeed. If they don't, the Pi stays on npm and the release notes limit
@@ -145,11 +145,11 @@
   GitHub release is a pre-release with five executables, `SHA256SUMS` and attestations.
   Verify by downloading `context-kit-linux-x64` and `SHA256SUMS` from the release, then
   running `sha256sum -c --ignore-missing` and `version`.
-- [ ] 3.2 Parent session: re-pin the owner's workspace to
+- [x] 3.2 Parent session: re-pin the owner's workspace to
   `github:fayedintoyou/context-kit#v0.2.0` with `npm install`, commit, then run `npm run
   agents -- install` on the Mac. Verify that `agents status` reports every item
   installed.
-- [ ] 3.3 Parent session: on the Raspberry Pi (linux-arm64) and the Windows PC, download
+- [x] 3.3 Parent session: on the Raspberry Pi (linux-arm64) and the Windows PC, download
   the `v0.2.0` executable as `SETUP.md` says and run `setup --from` for the workspace.
   Verify each of these:
   - `agents status`
