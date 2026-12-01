@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { copyFile, mkdir, mkdtemp, readFile, rm, realpath, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, rm, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,10 +63,13 @@ test('init pins the core repository, at a commit when the core is a clean checko
 
 const version = JSON.parse(await readFile(join(kit, 'package.json'), 'utf8')).version;
 const git = (cwd, ...args) => exec('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd });
+const exists = path => lstat(path).then(() => true, () => false);
 // A copy of this core's tracked files as they are now, with its dependencies linked in.
 async function copyKit(directory) {
+  // The archive job moves finished changes before it runs the tests, so a tracked file may be gone.
   const { stdout } = await exec('git', ['ls-files', '-z'], { cwd: kit });
   for (const path of stdout.split('\0').filter(Boolean)) {
+    if (!await exists(join(kit, path))) continue;
     await mkdir(dirname(join(directory, path)), { recursive: true });
     await copyFile(join(kit, path), join(directory, path));
   }
