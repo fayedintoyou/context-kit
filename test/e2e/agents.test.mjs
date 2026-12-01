@@ -275,8 +275,8 @@ test('Copilot CLI and Cursor register through their config files without their e
 // spec: agent-installation / Harness CLIs as shims
 test('on Windows, claude.exe and a codex .cmd shim are found through PATHEXT and get the registration arguments exactly', windowsOnly, async t => {
   const { base, run, calls } = await fixture(t, { agents: [] });
-  // A directory whose path cmd would split or run: a space and an ampersand.
-  const tools = join(base, 'cli & tools');
+  // A directory whose path cmd would split or run: a space, an ampersand, parentheses, ^ and !.
+  const tools = join(base, 'cli & (tools) ^!');
   await mkdir(tools);
   await fakeCli(tools, 'codex', fake(base, 'codex'));
   // Claude Code as a native executable: a copy of node that, named claude.exe, runs the fake
@@ -288,7 +288,7 @@ test('on Windows, claude.exe and a codex .cmd shim are found through PATHEXT and
   (() => {\n${fake(base, 'claude')}\n})();
   process.exit(0);
 }\n`);
-  const workspace = join(base, 'my & context ws');
+  const workspace = join(base, 'my & (context) ^ws!');
   assert.equal((await run(['init', workspace])).code, 0);
   const extra = { PATH: searchPath(tools), NODE_OPTIONS: `--require ${JSON.stringify(preload)}` };
   const installed = await run(['--root', workspace, 'agents', 'install'], extra);
@@ -299,6 +299,17 @@ test('on Windows, claude.exe and a codex .cmd shim are found through PATHEXT and
     ['codex', ['mcp', 'add', 'my-context-ws', '--', ...server]]]);
   const status = await run(['--root', workspace, 'agents', 'status'], extra);
   assert.deepEqual(status.json.items.filter(item => item.kind === 'mcp').map(item => [item.agent, item.state]), [['claude', 'installed'], ['codex', 'installed']]);
+
+  // cmd can't pass a %: the shim isn't run with it and the batch launcher isn't written, while
+  // claude.exe, which runs without cmd, still gets its registration.
+  const percent = join(base, '100% context');
+  assert.equal((await run(['init', percent])).code, 0);
+  const refused = await run(['--root', percent, 'agents', 'install', '--force'], extra);
+  assert.equal(refused.code, 0, JSON.stringify(refused.error));
+  const outcome = (kind, name) => refused.json.results.filter(item => item.kind === kind && (item.agent ?? item.name) === name).map(item => [item.action, item.code]);
+  assert.deepEqual(outcome('mcp', 'claude'), [['installed', undefined]]);
+  assert.deepEqual(outcome('mcp', 'codex'), [['failed', 'INVALID_INPUT']]);
+  assert.deepEqual(outcome('launcher', 'context-kit.cmd'), [['refused', 'INVALID_INPUT']]);
 });
 
 // spec: agent-installation / No HOME
@@ -1057,7 +1068,8 @@ test('the launcher runs the workspace from any directory, with or without its di
   assert.deepEqual([listed.json.root, listed.json.repositories.map(item => item.id)], [workspace, ['personal/main/room']]);
   let status = launcherItem((await agents('status')).json.items);
   assert.deepEqual([status.state, status.onPath], ['installed', false]);
-  assert.match(status.reason, /is not on PATH; add export PATH=/);
+  // On Windows, Git Bash takes its PATH from the user's Path, which PowerShell sets.
+  assert.match(status.reason, WINDOWS ? /is not on PATH; in PowerShell run \[Environment\]::SetEnvironmentVariable\('Path'/ : /is not on PATH; add export PATH=/);
   // Off PATH, the skill names the launcher by its absolute path.
   assert.ok((await routingBody(join(base, 'claude/skills/my-repos'))).includes(`\`${shellWord(launcher)} repos open <repo>\``));
 
