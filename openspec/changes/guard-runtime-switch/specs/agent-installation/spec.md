@@ -23,7 +23,6 @@
 - **WHEN** agents are installed for Codex
 - **THEN** the tripwire is reported unsupported
 
-
 #### Scenario: A new command replaces the old entry
 - **WHEN** the settings hold exactly the entry an earlier install wrote and recorded, and the core now writes a different command for it, as after a switch from Node to the executable, and agents are installed again
 - **THEN** install reports the tripwire `updated`, the settings hold the new entry in its place, and status reports it installed
