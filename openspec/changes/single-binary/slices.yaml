@@ -20,4 +20,4 @@ slices:
       - core-executable / Installs follow the pin
       - agent-installation / One-command setup
     depends_on: [executable]
-    paths: ["lib/core.mjs", "lib/runtime.mjs", "lib/workspace.mjs", "lib/install.mjs", "lib/operations.mjs", "lib/help.mjs", "lib/arguments.mjs", "bin/hub.mjs", "bin/executable.mjs", "scripts/build-binary.mjs", "test/e2e/**", ".github/workflows/release.yml", ".github/workflows/checks.yml", "docs/release.md", "docs/next.md", "docs/testing.md", "package.json", "package-lock.json", "SETUP.md", "README.md", "skills/context-kit/**", "openspec/changes/single-binary/**"]
+    paths: ["lib/core.mjs", "lib/runtime.mjs", "lib/mounts.mjs", "lib/workspace.mjs", "lib/install.mjs", "lib/operations.mjs", "lib/help.mjs", "lib/arguments.mjs", "bin/hub.mjs", "bin/executable.mjs", "scripts/build-binary.mjs", "test/e2e/**", ".github/workflows/release.yml", ".github/workflows/checks.yml", "docs/release.md", "docs/next.md", "docs/testing.md", "package.json", "package-lock.json", "SETUP.md", "README.md", "skills/context-kit/**", "openspec/changes/single-binary/**"]
