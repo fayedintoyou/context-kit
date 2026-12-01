@@ -172,8 +172,11 @@ On an error the JSON is on stderr as `{"error": {"code", "message"}}`:
   fetch origin`, then `git -C <dir> status -sb`, where `<dir>` is the workspace directory.
   `[behind N]` with no `ahead` and no changed files: run `git -C <dir> pull --ff-only`,
   then step 3 again. A clone that is behind and also has changes or commits of its own:
-  stop and ask the person what to do with them first. Newer releases say in the
-  message when the source pins a release.
+  stop and ask the person what to do with them first. When `status -sb` shows no
+  `origin/...` branch (`HEAD (no branch)`, or a branch that tracks none), `git -C <dir>
+  show origin/HEAD:package.json` shows the source's pin. If its `context-kit` names a
+  release (`#v<version>`), ask the person how to bring the clone onto the source's
+  branch. Newer releases say in the message when the source pins a release.
 
   When the clone is current, the workspace itself pins a commit. Either use "With
   Node.js instead" below, or ask the person to re-pin the workspace to a release on a

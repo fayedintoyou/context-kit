@@ -473,7 +473,6 @@ test('setup --from with the executable keeps the clone of a commit-pinned worksp
 
 // The run that found it: a clone one commit behind a source that re-pinned to a release.
 // spec: agent-installation / Stale pin behind a released source
-// spec: agent-installation / Clone brought up to date
 test('setup --from with the executable says to update a stale commit-pinned clone it can\'t fast-forward, and fast-forwards it once clean', executableOnly, async t => {
   const m = await machine(t, { agents: ['claude'] });
   const bare = await source(m, `github:fayedintoyou/context-kit#${'c'.repeat(40)}`);
@@ -506,4 +505,23 @@ test('setup --from with the executable says to update a stale commit-pinned clon
     ['reused', 'updated', before, await git(origin, 'rev-parse', 'HEAD')]);
   assert.equal(joined.json.core, storedCore(m.env));
   assert.ok(joined.json.agents.results.some(item => item.kind === 'skill' && item.action === 'installed'));
+
+  // A clone that isn't behind, pinning a commit by its own change: the pin is the clone's, not stale.
+  const own = `github:fayedintoyou/context-kit#${'d'.repeat(40)}`;
+  await pinTo(target, own);
+  const mine = await m.run(['setup', '--from', bare, target, '--agent', 'claude']);
+  assert.equal(mine.error?.code, 'CORE_UNRELEASED', mine.stderr);
+  assert.match(mine.error.message, /this clone's own commits or uncommitted changes pin/);
+  assert.doesNotMatch(mine.error.message, /undefined|re-pin/);
+  assert.equal(mine.error.details.update.state, 'current');
+  await git(target, 'checkout', '--', 'package.json');
+
+  // A detached HEAD at the old commit follows no branch: the source's default branch decides.
+  await git(target, 'checkout', '-q', '--detach', before);
+  const detached = await m.run(['setup', '--from', bare, target, '--agent', 'claude']);
+  assert.equal(detached.error?.code, 'CORE_UNRELEASED', detached.stderr);
+  assert.match(detached.error.message, /on its default branch, and the clone may be behind it\. The clone has no branch checked out/);
+  assert.match(detached.error.message, /switch main/);
+  assert.doesNotMatch(detached.error.message, /undefined|re-pin/);
+  assert.equal(await git(target, 'rev-parse', 'HEAD'), before);
 });

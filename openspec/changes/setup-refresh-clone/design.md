@@ -52,7 +52,8 @@ remedy for that reason:
 - `fetch-failed`: the source couldn't be reached (the kind), so the clone may be behind
   it. Check sign-in and the network, then run `setup --from` again.
 - `no-upstream`: the checkout is on a branch with no upstream on `origin`, or a detached
-  HEAD. Switch to the workspace's branch, then run it again.
+  HEAD. Switch to the source's default branch (from `origin/HEAD`), or make the branch
+  track it, then run it again.
 - `dirty`: tracked files have changes. Commit or stash them, then `git pull --ff-only`.
 - `diverged`: the clone has commits the source doesn't. Merge or rebase onto the
   upstream (`git pull`), then push.
@@ -72,11 +73,17 @@ names no release:
   the clone may be behind it, and to run `setup --from` again once it can be reached.
   Only after that does it give the old advice, for a source that pins a commit too.
 - Otherwise setup reads `package.json` at the followed ref (`git show
-  <ref>:package.json`). If that pins a release, the message says the source pins
-  `<spec>`, that the clone wasn't updated, with the `update` message giving why, and to
-  update it and run `setup --from` again. It doesn't mention re-pinning. The details
-  carry `upstreamPin`.
-- When the ref also pins a commit, or can't be read, the message stays as it was.
+  <ref>:package.json`), or at `origin/HEAD` for a clone that follows no branch. If that
+  pins a release, the message says the source pins `<spec>`, and the advice depends on
+  the clone:
+  - When the clone was kept, it says why (the `update` message) and to update it, then
+    run `setup --from` again. It doesn't mention re-pinning.
+  - When the clone is current, the commit pin is the clone's own, from its commits or
+    uncommitted changes. The message says so and points at `git status` and `git log`.
+
+  The details carry `upstreamPin`.
+- When the ref also pins a commit, or can't be read, the old advice stays. A kept
+  clone's `update` message comes first.
 
 The details always carry `update`. `agents install`'s own `CORE_UNRELEASED` is
 unchanged: it never fetches. The pin is redacted in the message and details, since a

@@ -13,7 +13,7 @@
   and redact the pin. In the executable's `joinWorkspace`, say to update the clone when
   the followed ref pins a release, and that the source couldn't be reached when the
   fetch failed. Verify with `test/e2e/executable.test.mjs` linked to `agent-installation
-  / Stale pin behind a released source` and `Clone brought up to date`, and with the
+  / Stale pin behind a released source`, and with the
   unchanged `Join a workspace pinned to a commit` test.
 
 ## 2. Docs
