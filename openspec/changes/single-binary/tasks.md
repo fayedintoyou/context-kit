@@ -136,13 +136,12 @@
 
 ## 3. Release
 
-- [ ] 3.0 Parent session, before the tag: on the Raspberry Pi, run a `linux-arm64`
+- [ ] 3.0 Parent session, before promoting the pre-release: on the Raspberry Pi, run a `linux-arm64`
   executable from the `release.yml` artifacts (`version`, `help`, and `specs list` in a
   repository with specs). Record `uname -m` and `getconf PAGESIZE`. Verify that the
   commands succeed. If they don't, the Pi stays on npm and the release notes limit
   linux-arm64 (see the design's Migration Plan).
-- [ ] 3.1 After both slices land and the parent session has run 3.0, run `release.yml` by
-  `workflow_dispatch` on main. Once it is green, push tag `v0.2.0` and check that the
+- [ ] 3.1 After both slices land, run `release.yml` by `workflow_dispatch` on main. Once it is green, push tag `v0.2.0` and check that the
   GitHub release is a pre-release with five executables, `SHA256SUMS` and attestations.
   Verify by downloading `context-kit-linux-x64` and `SHA256SUMS` from the release, then
   running `sha256sum -c --ignore-missing` and `version`.

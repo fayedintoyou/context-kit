@@ -437,8 +437,8 @@ pre-release, but `latest` skips pre-releases. Promotion and doc bumps are in
   platforms). Node-only skips are listed with reasons.
 - [Raspberry Pi 5 kernels with 16K pages, a known past Bun issue, or a 32-bit OS] → The
   linux-arm64 build is tested on GitHub's arm64 runner (4K pages). The parent session
-  should run a dev build's `version` and `specs list` on the Pi (with `uname -m` and
-  `getconf PAGESIZE`) before the tag. That is task 3.0.
+  runs the executable's `version` and `specs list` on the Pi (with `uname -m` and
+  `getconf PAGESIZE`) before the pre-release is promoted. That is task 3.0.
 - [Switching one workspace between Node and the executable leaves the old runtime's
   tripwire entry behind, unrecorded] → It still denies raw merges, so it is a harmless
   duplicate, and Node's own install still owns and removes it. `docs/release.md` names it
