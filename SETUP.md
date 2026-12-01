@@ -150,7 +150,7 @@ copy, so the download can be deleted afterwards. Never save the executable as
 The command prints one JSON object. Check:
 
 - `clone` is `cloned` or `reused`, and `core` is the stored executable that installed it.
-- For a reused clone, newer releases add `update`: `updated` or `current` is fine. On
+- For a reused clone, `update` says what happened to it: `updated` or `current` is fine. On
   `kept`, report its `reason` and `message` to the person. Setup went on from the clone
   as it was, which may be behind its source. Ask before committing, stashing or
   rebasing anything in it: that is the person's work.
@@ -176,7 +176,7 @@ On an error the JSON is on stderr as `{"error": {"code", "message"}}`:
   `origin/...` branch (`HEAD (no branch)`, or a branch that tracks none), `git -C <dir>
   show origin/HEAD:package.json` shows the source's pin. If its `context-kit` names a
   release (`#v<version>`), ask the person how to bring the clone onto the source's
-  branch. Newer releases say in the message when the source pins a release.
+  branch. The message also says when the source pins a release.
 
   When the clone is current, the workspace itself pins a commit. Either use "With
   Node.js instead" below, or ask the person to re-pin the workspace to a release on a
