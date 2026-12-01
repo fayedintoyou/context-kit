@@ -33,7 +33,7 @@
 | `UNKNOWN_REPOSITORY`, `AMBIGUOUS_REPOSITORY` | No repository, or more than one, has that name; use `repos` and the id |
 | `NOT_A_CHECKOUT`, `REMOTE_MISMATCH` | `repos locate` needs the top of a git checkout whose remote is the upstream. From `repos open` or `repos pack`, git could not read the recorded checkout's index (corrupt or unreadable); the message never quotes git's output, so run `git status` there yourself and repair it |
 | `REPOSITORY_EXISTS`, `CONCEPT_EXISTS` | `repos add` found the upstream, an alias or the concept already in use |
-| `DESTINATION_EXISTS`, `CLONE_FAILED` | `repos clone` needs a new path and a reachable upstream |
+| `DESTINATION_EXISTS`, `CLONE_FAILED` | `repos clone` needs a new path and a reachable upstream; `setup --from` (`CLONE_FAILED`) a source this machine can read (`git ls-remote <source>`) |
 | `MOUNT_EXISTS` | A mount or workspace hub already has that name; pick another mount name |
 | `MOUNT_BUSY` | Another command is changing that mount or `context-kit.json`, or took over its lock (nothing was changed), or a read met a mount mid-switch; run it again, or remove its `.state/mounts/.lock-*` file if no such command is running |
 | `UNKNOWN_MOUNT` | No mount has that name; run `mounts` |

@@ -35,8 +35,8 @@ ci` when its lockfile is committed, else `npm install`; never the version runnin
 `setup`), runs that core's `agents install` with the options given, then `repos
 setup` with its defaults, cloning only what `--clone` names. The JSON result has
 `root`, `source`, `clone` (`cloned` or `reused`), `core` (the npm command), and the
-`agents` and `repos` results; check them for `failed`, `conflict` or `skipped`
-items. A directory that already holds a clone of the same source (its `origin`
+`agents` and `repos` results; check them for `failed`, `conflict`, `refused`,
+`edited`, `kept` or `skipped` items. A directory that already holds a clone of the same source (its `origin`
 matches by host/owner/name, as `repos` compares remotes) is reused, so running it
 again repairs the install. A directory holding anything else fails with
 `TARGET_EXISTS` before anything is written. The source is shown only redacted, so a

@@ -114,9 +114,9 @@ Observed on the owner's Windows PC (2026-11-30):
    1. Install prerequisites:
       - macOS: `brew install node git gh`.
       - Windows: `winget install OpenJS.NodeJS.LTS Git.Git GitHub.cli`. An agent
-        can't reopen its own shell, so the next steps call `npx.cmd` by its full
-        path (`C:\Program Files\nodejs\npx.cmd`), or stop and ask the user to
-        restart the agent. Windows PowerShell 5.1 blocks `npx.ps1`, so steps use
+        can't reopen its own shell, so in PowerShell the next steps reload `PATH`
+        from the registry first, or the agent stops and asks the user to restart it
+        (calling `npx.cmd` by full path would leave npm and git off `PATH`). Windows PowerShell 5.1 blocks `npx.ps1`, so steps use
         `npx.cmd`. Each step names its shell: Claude Code runs Git Bash, Codex runs
         PowerShell.
       - Linux: distro packages or nvm.

@@ -22,14 +22,28 @@ workspace. Check what is there: `node --version`, `git --version`, `gh --version
 - **Linux:** git and gh from the distribution's packages (or GitHub's own package
   repository for gh), and Node from them too when it is 22 or newer, otherwise from
   nvm.
-- **Windows:** in PowerShell, `winget install OpenJS.NodeJS.LTS Git.Git GitHub.cli`.
-  A shell started before the install doesn't see them, and an agent can't restart
-  its own shell. Either stop here and ask the person to restart the agent, then
-  continue at step 2, or call the tools by their full paths:
-  `& 'C:\Program Files\nodejs\npx.cmd'`, `& 'C:\Program Files\Git\cmd\git.exe'`
-  and `& 'C:\Program Files\GitHub CLI\gh.exe'`.
-  In Windows PowerShell 5.1 always run `npx.cmd`, never `npx`: the default execution
-  policy blocks `npx.ps1`.
+- **Windows:** in PowerShell, one package at a time, with the agreements accepted so
+  winget doesn't stop to ask:
+
+  ```powershell
+  winget install --exact --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
+  winget install --exact --id Git.Git --accept-source-agreements --accept-package-agreements
+  winget install --exact --id GitHub.cli --accept-source-agreements --accept-package-agreements
+  ```
+
+  The installers may ask the person to approve a Windows (UAC) prompt; tell them so.
+  A shell started before the install doesn't see the new tools, and an agent can't
+  restart its own shell. In PowerShell (Codex), reload `PATH` in the same command as
+  the next step, every time until the agent restarts:
+
+  ```powershell
+  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User'); node --version
+  ```
+
+  In Git Bash (Claude Code) there is no such reload: stop here and ask the person to
+  restart the agent, then continue at step 2.
+  In Windows PowerShell 5.1 always run `npx.cmd` and `npm.cmd`, never `npx` or
+  `npm`: the default execution policy blocks their `.ps1` scripts.
 
 ## 2. Sign in (the person does this)
 
@@ -65,7 +79,7 @@ npx -y github:fayedintoyou/context-kit setup --from <workspace-git-url> --agent 
 In PowerShell:
 
 ```powershell
-npx.cmd -y github:fayedintoyou/context-kit setup --from <workspace-git-url> --agent claude,codex
+npx.cmd -y github:fayedintoyou/context-kit setup --from <workspace-git-url> --agent 'claude,codex'
 ```
 
 With no workspace yet, create one instead:
@@ -77,10 +91,11 @@ npx -y github:fayedintoyou/context-kit setup ~/context --agent claude,codex
 In PowerShell, which doesn't expand `~` for other programs:
 
 ```powershell
-npx.cmd -y github:fayedintoyou/context-kit setup "$HOME\context" --agent claude,codex
+npx.cmd -y github:fayedintoyou/context-kit setup "$HOME\context" --agent 'claude,codex'
 ```
 
-Name the agents the person uses in `--agent`: `claude`, `codex`, `gemini`,
+PowerShell reads an unquoted `claude,codex` as two arguments, so keep the quotes
+there. Name the agents the person uses in `--agent`: `claude`, `codex`, `gemini`,
 `copilot`, `cursor` or `all`. Running the same `setup --from` again is safe: it
 reuses the clone and repairs the install.
 
@@ -89,10 +104,11 @@ reuses the clone and repairs the install.
 The command prints one JSON object. Check:
 
 - `clone` is `cloned` or `reused`, and `core` names the npm command it ran.
-- In `agents.results`, every item's `action` is `installed`, `updated` or
-  `unchanged`. Report any `failed`, `conflict`, `refused` or `skipped` item to the
-  person with its `reason`; a `skipped` MCP registration usually means that agent's
-  CLI isn't installed.
+- In `agents.results`, items are `installed`, `updated` or `unchanged`, or
+  `unsupported` where an agent has no such feature (Codex has no command guard).
+  Report any `failed`, `conflict`, `refused`, `edited`, `kept` or `skipped` item to
+  the person with its `reason`; a `skipped` MCP registration usually means that
+  agent's CLI isn't installed.
 - In `repos`, `recorded` lists the checkouts found on this machine, and `missing`
   the registered repositories that aren't here, each with its `repos clone` command.
 
@@ -123,8 +139,15 @@ npm run agents -- status
 npm run hub -- repos
 ```
 
+In PowerShell:
+
+```powershell
+npm.cmd run agents -- status
+npm.cmd run hub -- repos
+```
+
 Every `status` item should be `installed`. If one isn't, run
-`npm run agents -- install` and read its result as in step 4.
+`npm run agents -- install` (`npm.cmd` in PowerShell) and read its result as in step 4.
 
 ## 7. Restart the agents
 
@@ -141,7 +164,10 @@ Clone only what the person asks for:
 npm run hub -- repos setup --clone room,studio
 ```
 
-`npm run hub -- repos setup --ask` asks about each one still missing instead.
+In PowerShell, `npm.cmd run hub -- repos setup --clone 'room,studio'`.
+
+`npm run hub -- repos setup --ask` asks about each one still missing instead. It
+waits for answers at the terminal, so it is for the person to run, not the agent.
 
 ## Phones and other machines
 
