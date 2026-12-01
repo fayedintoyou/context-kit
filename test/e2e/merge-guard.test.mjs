@@ -120,7 +120,7 @@ test('a payload that starts with a UTF-8 byte-order mark is read without it', as
   assert.deepEqual([marked.code, marked.stderr], [0, '']);
   assert.deepEqual(JSON.parse(marked.stdout), DENY);
   // As piped, the mark may come with the payload's end of line; other commands still run.
-  const allowed = await hook(`﻿${payload('gh pr view 1')}\r\n`);
+  const allowed = await hook(`\uFEFF${payload('gh pr view 1')}\r\n`);
   assert.deepEqual([allowed.code, allowed.stdout, allowed.stderr], [0, '', '']);
 });
 
