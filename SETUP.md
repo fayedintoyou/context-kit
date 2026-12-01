@@ -6,10 +6,12 @@ ask the person where a step says so. `<workspace-git-url>` is the clone URL of t
 person's workspace repository; ask for it if you weren't given it. With no workspace
 yet, step 3 creates one.
 
-Which shell runs a command depends on the agent:
+Which shell runs a command depends on the agent and the tools it has:
 
-- Claude Code runs Git Bash on Windows, and the login shell on macOS and Linux.
-- Codex runs PowerShell on Windows.
+- On Windows, use PowerShell when your agent has a PowerShell tool: Codex always does,
+  and Claude Code may, beside its Bash tool. Otherwise use Git Bash (Claude Code's
+  Bash tool).
+- On macOS and Linux, agents run the login shell.
 
 Each step gives the command for each shell where they differ.
 
@@ -33,17 +35,23 @@ installed is fine.
   winget install --exact --id GitHub.cli --accept-source-agreements --accept-package-agreements
   ```
 
-  The installers may ask the person to approve a Windows (UAC) prompt; tell them so.
+  **Before** running an installer, tell the person that Windows may show an approval
+  (UAC) prompt on their screen and that they need to approve it there: winget waits,
+  without output, until they do. If an install hasn't finished after five minutes,
+  stop and ask them to look for the prompt (a flashing shield on the taskbar).
+
   A shell started before the install doesn't see the new tools, and an agent can't
-  restart its own shell. In PowerShell (Codex), reload `PATH` in the same command as
-  the next step, every time until the agent restarts:
+  restart its own shell. In PowerShell, reload `PATH` in the same command as the next
+  step, every time until the agent restarts:
 
   ```powershell
   $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User'); node --version
   ```
 
-  In Git Bash (Claude Code) there is no such reload: stop here and ask the person to
-  restart the agent, then continue at step 2.
+  Without PowerShell (Git Bash only) there is no such reload: stop here and ask the
+  person to restart the agent, then continue at step 2. When an app started the
+  agent (a desktop app, an IDE, or an agent manager such as T3 Code), a new session
+  inherits that app's `PATH`, so they need to quit and reopen the app itself.
   In Windows PowerShell 5.1 always run `npx.cmd` and `npm.cmd`, never `npx` or
   `npm`: the default execution policy blocks their `.ps1` scripts.
 
