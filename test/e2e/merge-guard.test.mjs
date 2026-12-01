@@ -113,6 +113,17 @@ test('other commands produce no decision, and an unreadable payload fails open',
   assert.match(unreadable.stderr, /could not read the hook payload, allowing/);
 });
 
+// spec: pull-request-landing / Payload with a byte-order mark
+test('a payload that starts with a UTF-8 byte-order mark is read without it', async () => {
+  const command = 'gh pr merge 1 --squash';
+  const marked = await hook(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(payload(command))]));
+  assert.deepEqual([marked.code, marked.stderr], [0, '']);
+  assert.deepEqual(JSON.parse(marked.stdout), DENY);
+  // As piped, the mark may come with the payload's end of line; other commands still run.
+  const allowed = await hook(`﻿${payload('gh pr view 1')}\r\n`);
+  assert.deepEqual([allowed.code, allowed.stdout, allowed.stderr], [0, '', '']);
+});
+
 // An isolated machine without agent CLIs (MCP registration is skipped), and workspaces.
 async function machine(t) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-guard-')));

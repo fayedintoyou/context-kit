@@ -133,7 +133,8 @@ export async function runGuard() {
   const chunks = [];
   try {
     for await (const chunk of process.stdin) chunks.push(chunk);
-    const decision = decide(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    // Windows PowerShell 5.1 pipes text with a byte-order mark, which JSON.parse refuses.
+    const decision = decide(JSON.parse(Buffer.concat(chunks).toString('utf8').replace(/^﻿/, '')));
     if (decision) process.stdout.write(JSON.stringify(decision) + '\n');
   } catch (error) {
     process.stderr.write(`context-kit merge-guard: could not read the hook payload, allowing (${error.message})\n`);
