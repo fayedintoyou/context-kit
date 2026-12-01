@@ -254,6 +254,30 @@ test('--force replaces only this workspace\'s edited entry among reordered and f
   assert.deepEqual((await other.agents('status')).json.items.filter(item => item.kind === 'guard').map(item => item.state), ['installed']);
 });
 
+// spec: agent-installation / A new command replaces the old entry
+test('an entry the install wrote with an older command is replaced, not kept as edited', async t => {
+  const { workspace, user } = await machine(t);
+  const one = await workspace('one');
+  await one.agents('install', '--agent', 'claude');
+  // As after a switch from Node to the executable, or a Node upgrade: the recorded entry runs
+  // another program than this core would write now, and the settings still hold that entry.
+  const recordsFile = join(one.path, '.state', 'agents.json');
+  const state = await json(recordsFile);
+  const record = state.items.find(item => item.kind === 'guard');
+  const current = record.entry;
+  const older = { ...current, hooks: [{ ...current.hooks[0], command: current.hooks[0].command.replace(/^'[^']*'/, `'${join(one.path, 'old-runtime', 'program')}'`) }] };
+  assert.notEqual(older.hooks[0].command, current.hooks[0].command);
+  record.entry = older;
+  await writeFile(recordsFile, JSON.stringify(state, null, 2) + '\n');
+  const settings = await json(user);
+  settings.hooks.PreToolUse = [older];
+  await writeFile(user, JSON.stringify(settings, null, 2) + '\n');
+
+  assert.deepEqual(guards((await one.agents('install', '--agent', 'claude')).json.results), [['claude', 'updated']]);
+  assert.deepEqual((await json(user)).hooks.PreToolUse, [current]);
+  assert.deepEqual((await one.agents('status')).json.items.filter(item => item.kind === 'guard').map(item => item.state), ['installed']);
+});
+
 // spec: agent-installation / Codex
 test('Codex is reported unsupported for the tripwire', async t => {
   const { workspace } = await machine(t);
