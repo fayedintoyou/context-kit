@@ -9,6 +9,7 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { WINDOWS, basics, environment, fakeCli, nodeInto, npm, posixOnly, posixShell, searchPath, systemPath, windowsOnly, fileUrl, literal, shellWord, writable } from './support/platform.mjs';
+import { installedCommand, kitHub, nodeOnly } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -74,7 +75,7 @@ async function fixture(t, { agents = ['claude', 'codex'], addons } = {}) {
   await mkdir(env.HOME);
   const workspace = join(base, 'workspace');
   const run = async (args, extra = {}) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env: { ...env, ...extra }, cwd: base })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env: { ...env, ...extra }, cwd: base })).stdout) }; }
     catch (error) { return { code: error.code, error: error.stderr ? JSON.parse(error.stderr).error : error.message, stdout: error.stdout }; }
   };
   await run(['init', workspace, ...(addons ? ['--addons', addons] : [])]);
@@ -103,7 +104,7 @@ test('install puts enabled skills and the MCP server into both agents', async t 
   assert.match(await readFile(join(base, 'home/.agents/skills/reflect/references/synthesizer.md'), 'utf8'), /^# Reflect: synthesizer/);
 
   const adds = (await calls()).filter(call => call.args.includes('add'));
-  const server = [process.execPath, join(kit, 'bin/mcp.mjs'), '--root', workspace, '--no-skill-prompts'];
+  const server = [...installedCommand('mcp'), '--root', workspace, '--no-skill-prompts'];
   assert.deepEqual(adds.map(call => [call.agent, call.args]), [
     ['claude', ['mcp', 'add', '-s', 'user', 'context-workspace', '--', ...server]],
     ['codex', ['mcp', 'add', 'context-workspace', '--', ...server]]]);
@@ -293,7 +294,7 @@ test('on Windows, claude.exe and a codex .cmd shim are found through PATHEXT and
   const extra = { PATH: searchPath(tools), NODE_OPTIONS: `--require ${JSON.stringify(preload)}` };
   const installed = await run(['--root', workspace, 'agents', 'install'], extra);
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
-  const server = [process.execPath, join(kit, 'bin/mcp.mjs'), '--root', workspace, '--no-skill-prompts'];
+  const server = [...installedCommand('mcp'), '--root', workspace, '--no-skill-prompts'];
   assert.deepEqual((await calls()).filter(call => call.args.includes('add')).map(call => [call.agent, call.args]), [
     ['claude', ['mcp', 'add', '-s', 'user', 'my-context-ws', '--', ...server]],
     ['codex', ['mcp', 'add', 'my-context-ws', '--', ...server]]]);
@@ -318,7 +319,7 @@ test('on Windows, an install without HOME puts skills and launchers under the pr
   const profile = join(base, 'profile');
   await mkdir(profile);
   const { HOME: _, CLAUDE_CONFIG_DIR: __, ...rest } = env;
-  const hub = async args => JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', ...args], { env: { ...rest, USERPROFILE: profile }, cwd: base })).stdout);
+  const hub = async args => JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'agents', ...args], { env: { ...rest, USERPROFILE: profile }, cwd: base })).stdout);
   const installed = await hub(['install']);
   const paths = installed.results.filter(item => ['skill', 'launcher'].includes(item.kind)).map(item => item.path);
   assert.ok(paths.length > 2 && paths.every(path => path.startsWith(profile + '\\')), JSON.stringify(paths));
@@ -331,7 +332,7 @@ test('on Windows, an install without HOME puts skills and launchers under the pr
 });
 
 // spec: agent-installation / Set up a workspace
-test('setup creates a pinned instance and installs it into agents', async t => {
+test('setup creates a pinned instance and installs it into agents', nodeOnly('setup by npm'), async t => {
   const { base, run, calls } = await fixture(t);
   const target = join(base, 'my-context');
   const result = await run(['setup', target, '--kit', `file:${kit}`, '--addons', 'reflect', '--agent', 'claude'], { npm_config_offline: 'true' });
@@ -366,7 +367,7 @@ async function pushedWorkspace({ base, env, run }) {
 const offline = { npm_config_offline: 'true' };
 
 // spec: agent-installation / Join a workspace
-test('setup --from clones a workspace, installs its pinned core and agents, and records this machine\'s checkouts', async t => {
+test('setup --from clones a workspace, installs its pinned core and agents, and records this machine\'s checkouts', nodeOnly('setup by npm'), async t => {
   const machine = await fixture(t);
   const { base, run } = machine;
   const { bare, room } = await pushedWorkspace(machine);
@@ -384,7 +385,7 @@ test('setup --from clones a workspace, installs its pinned core and agents, and 
 });
 
 // spec: agent-installation / Rerun repairs
-test('setup --from into a clone of the same source reuses it and repairs the install', async t => {
+test('setup --from into a clone of the same source reuses it and repairs the install', nodeOnly('setup by npm'), async t => {
   const machine = await fixture(t);
   const { base, run } = machine;
   const { bare } = await pushedWorkspace(machine);
@@ -1028,7 +1029,7 @@ syncBuiltinESMExports();
 const killedAfterFirstSwap = (machine, args) => killedAtFirstSwap(machine, args);
 
 // spec: agent-installation / Upgrade an existing Codex install
-test('an install killed right after a swap is completed by the next, without --force', async t => {
+test('an install killed right after a swap is completed by the next, without --force', nodeOnly('a Node preload kills the install'), async t => {
   const machine = await fixture(t);
   const { base, env, workspace, agents } = machine;
   const legacy = await legacyCodexInstall(machine, join(base, 'codex'));
@@ -1078,7 +1079,7 @@ test('a second workspace does not claim the first one\'s shared copies', async t
 });
 
 // spec: agent-installation / Iterate on a linked skill
-test('a kill right after a swap between --link and copy is completed by the next install, both ways', async t => {
+test('a kill right after a swap between --link and copy is completed by the next install, both ways', nodeOnly('a Node preload kills the install'), async t => {
   for (const [from, to] of [[[], ['--link']], [['--link'], []]]) {
     const machine = await fixture(t);
     const { base, agents } = machine;
@@ -1174,7 +1175,7 @@ test('the launcher runs the workspace from any directory, with or without its di
   assert.equal(launcherItem(removed.json.results).action, 'removed');
   assert.equal(await exists(launcher), false);
   async function run(args, extra) {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env: environment(env, extra), cwd: base })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env: environment(env, extra), cwd: base })).stdout) }; }
     catch (error) { return { code: error.code, error: error.stderr }; }
   }
 });
@@ -1189,7 +1190,7 @@ test('npm and npx bin directories ahead of the launcher do not count against it'
   await writeFile(join(npmBin, 'context-kit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   await writeFile(join(npmBin, 'context-kit.cmd'), '@exit /b 0\r\n');
   const path = { PATH: [npmBin, dirname(launcher), env.PATH].join(delimiter) };
-  const run = async args => JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', ...args],
+  const run = async args => JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'agents', ...args],
     { env: environment(env, path), cwd: base })).stdout);
   const installed = (await run(['install'])).results.filter(item => item.kind === 'launcher');
   assert.equal(installed.length, WINDOWS ? 2 : 1, JSON.stringify(installed));
@@ -1247,7 +1248,7 @@ test('install never overwrites a context-kit it did not write, nor writes throug
   // The skill must not send agents to someone else's context-kit; it names the core directly.
   const body = await routingBody(join(base, 'claude/skills/my-repos'));
   assert.ok(!body.includes(`${shellWord(launcher)} `) && !body.includes('`context-kit '), body);
-  assert.ok(body.includes(`${shellWord(process.execPath)} ${shellWord(join(kit, 'bin/hub.mjs'))} --root ${shellWord(workspace)} repos`), body);
+  assert.ok(body.includes(`${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(workspace)} repos`), body);
   assert.doesNotMatch(body, /\bcd\s/);
   assert.equal(launcherItem((await agents('status')).json.items)?.name, WINDOWS ? 'context-kit.cmd' : undefined);
   await agents('uninstall');
@@ -1358,7 +1359,7 @@ test('records written before roots were recorded, with the core inside the works
     try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(core(ws), 'bin/hub.mjs'), ...args], { env, cwd: base })).stdout) }; }
     catch (error) { return { code: error.code, error: error.stderr }; }
   };
-  assert.equal((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', before], { env })).stderr, '');
+  assert.equal((await exec(kitHub.file, [...kitHub.args, 'init', before], { env })).stderr, '');
   // The workspace's own pinned core, as npm install puts it, and a git checkout for the hooks.
   for (const name of ['bin', 'lib', 'skills', 'addons', 'package.json']) await cp(join(kit, name), join(core(before), name), { recursive: true });
   await symlink(join(kit, 'node_modules'), join(core(before), 'node_modules'));
@@ -1883,7 +1884,7 @@ test('the opt-in follows CLAUDE_CONFIG_DIR: the old rule goes, the new directory
 const HARNESSES = ['claude', 'codex', 'gemini', 'copilot', 'cursor'];
 const copilotConfig = env => join(env.COPILOT_HOME, 'mcp-config.json');
 const cursorConfig = env => join(env.HOME, '.cursor/mcp.json');
-const serverCommand = workspace => [process.execPath, join(kit, 'bin/mcp.mjs'), '--root', workspace, '--no-skill-prompts'];
+const serverCommand = workspace => [...installedCommand('mcp'), '--root', workspace, '--no-skill-prompts'];
 // What a directory holds besides previous versions of its config file.
 const PREVIOUS = /^\..+\.context-kit-\d+-\d+-[pv][0-9a-f]{16}$/;
 const previous = async dir => (await readdir(dir)).filter(name => PREVIOUS.test(name));
@@ -1917,7 +1918,7 @@ test('--agent all installs skills and an MCP registration for every harness, and
     assert.deepEqual(status.filter(item => item.agent === agent && item.kind === 'mcp').map(item => item.state), ['installed'], agent);
   }
   const gemini = JSON.parse(await readFile(join(env.HOME, '.gemini/settings.json'), 'utf8'));
-  assert.deepEqual(gemini.mcpServers['context-workspace'], { command: process.execPath, args: serverCommand(workspace).slice(1) });
+  assert.deepEqual(gemini.mcpServers['context-workspace'], { command: serverCommand(workspace)[0], args: serverCommand(workspace).slice(1) });
 
   const removed = await agents('uninstall');
   assert.equal(removed.code, 0, JSON.stringify(removed.error));
@@ -2043,7 +2044,7 @@ test('a commented Copilot config and an invalid Cursor config are refused untouc
     [['copilot', 'refused', 'CONFIG_MALFORMED', copilotConfig(env)], ['cursor', 'refused', 'CONFIG_MALFORMED', cursorConfig(env)]]);
   for (const item of mcp) {
     assert.ok(item.reason.startsWith(`${item.path} is not plain JSON`), item.reason);
-    assert.equal(item.entry.command, process.execPath, 'the entry to add by hand');
+    assert.equal(item.entry.command, installedCommand('mcp')[0], 'the entry to add by hand');
   }
   assert.equal(await readFile(copilotConfig(env), 'utf8'), copilotBefore);
   assert.equal(await readFile(cursorConfig(env), 'utf8'), cursorBefore);
@@ -2183,7 +2184,7 @@ async function racer(base) {
 
 // spec: agent-installation / Other servers are kept
 // spec: agent-installation / Harness writes meanwhile
-test('a harness writing its config while install or uninstall edits it keeps its change', async t => {
+test('a harness writing its config while install or uninstall edits it keeps its change', nodeOnly('a Node preload races the edit'), async t => {
   const { base, env, run, workspace } = await fixture(t, { agents: [] });
   const race = await racer(base);
   const cursor = (...args) => run(['--root', workspace, 'agents', ...args]);
@@ -2221,7 +2222,7 @@ test('a harness writing its config while install or uninstall edits it keeps its
 
 // spec: agent-installation / Other servers are kept
 // spec: agent-installation / Edit that can't apply
-test('a writer racing every attempt, or racing before an early stop, ends with exactly its bytes and MCP_CONFLICT', async t => {
+test('a writer racing every attempt, or racing before an early stop, ends with exactly its bytes and MCP_CONFLICT', nodeOnly('a Node preload races the edit'), async t => {
   const { base, env, run, workspace } = await fixture(t, { agents: [] });
   const race = await racer(base);
   await mkdir(join(env.HOME, '.cursor'));
@@ -2248,7 +2249,7 @@ test('a writer racing every attempt, or racing before an early stop, ends with e
 });
 
 // spec: agent-installation / Other servers are kept
-test('a file the install created is deleted on uninstall only while it holds nothing else', async t => {
+test('a file the install created is deleted on uninstall only while it holds nothing else', nodeOnly('a Node preload races the edit'), async t => {
   const { base, env, run, workspace } = await fixture(t, { agents: [] });
   const race = await racer(base);
   assert.equal((await run(['--root', workspace, 'agents', 'install', '--agent', 'cursor'])).code, 0);
@@ -2429,7 +2430,7 @@ syncBuiltinESMExports();
 
 // spec: agent-installation / Other servers are kept
 // spec: agent-installation / Late write displaced
-test('a late write through a descriptor to the file install replaced or uninstall deleted is kept, then displaced and reported', posixOnly('a write through a descriptor to a replaced or deleted file needs POSIX file semantics'), async t => {
+test('a late write through a descriptor to the file install replaced or uninstall deleted is kept, then displaced and reported', { skip: posixOnly('a write through a descriptor to a replaced or deleted file needs POSIX file semantics').skip || nodeOnly('a Node preload writes late').skip }, async t => {
   for (const phase of ['install', 'uninstall']) {
     const { base, env, run, workspace, agents, later } = await fixture(t, { agents: [] });
     const preload = join(base, 'late.mjs');
@@ -2506,7 +2507,7 @@ test('a lock holder sweeps temporaries killed saves left in .state, by exact nam
 
 // spec: agent-installation / Selective uninstall of shared copies
 // spec: agent-installation / Uninstall loses the lock
-test('an uninstall that loses the agents lock stops before removing anything more, and the next one finishes', async t => {
+test('an uninstall that loses the agents lock stops before removing anything more, and the next one finishes', nodeOnly('a Node preload takes the lock'), async t => {
   const { base, env, workspace, run, agents } = await fixture(t, { agents: [] });
   assert.equal((await agents('install', '--agent', 'codex')).code, 0);
   const shared = join(env.HOME, '.agents/skills');
@@ -2616,7 +2617,7 @@ test('a workspace whose only repositories are in an unfetched mount still gets a
   await rm(join(workspace, '.state/mounts'), { recursive: true, force: true });
   const elsewhere = join(base, 'elsewhere');
   await mkdir(elsewhere);
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', 'install', '--agent', 'claude,codex'], { cwd: elsewhere, env });
+  await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'agents', 'install', '--agent', 'claude,codex'], { cwd: elsewhere, env });
   const launcher = shellWord(join(env.HOME, '.local/bin/context-kit'));
   for (const agent of ['claude', 'codex']) {
     const text = await readFile(join(skillsOf(base, agent), 'my-repos/SKILL.md'), 'utf8');

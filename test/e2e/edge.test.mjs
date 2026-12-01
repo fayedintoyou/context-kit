@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -117,8 +118,8 @@ async function startOrigin() {
   const env = { ...process.env, XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config'),
     OPENSPEC_TELEMETRY: '0', DO_NOT_TRACK: '1', OPENSPEC_NO_UPDATE_CHECK: '1', CONTEXT_KIT_MCP_TOKEN: ORIGIN_TOKEN };
   delete env.CONTEXT_KIT_ROOT;
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', workspace], { env });
-  const child = spawn(process.execPath, [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--http', '0'], { env, cwd: base });
+  await exec(kitHub.file, [...kitHub.args, 'init', workspace], { env });
+  const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0'], { env, cwd: base });
   children.push(child);
   const [, url] = await waitFor(child, /"(http:\/\/127\.0\.0\.1:\d+)[^"]*"/, 'origin');
   return { url };

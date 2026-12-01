@@ -6,3 +6,5 @@ node_modules/
 .state/
 coverage/
 .claude/worktrees/
+dist/
+.build/

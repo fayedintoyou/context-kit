@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { kitHub } from './support/core.mjs';
 
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
 
@@ -17,7 +18,7 @@ async function fixture(t) {
     OPENSPEC_TELEMETRY: '0', DO_NOT_TRACK: '1', OPENSPEC_NO_UPDATE_CHECK: '1' };
   delete env.CONTEXT_KIT_ROOT;
   const cli = (args, input, extra = {}) => new Promise((done, reject) => {
-    const child = spawn(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env: { ...env, ...extra }, cwd: base });
+    const child = spawn(kitHub.file, [...kitHub.args, ...args], { env: { ...env, ...extra }, cwd: base });
     let stdout = '', stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
@@ -79,7 +80,7 @@ test('context excludes inbox unless requested; stdin capture is searchable and l
   const parsed = frontmatter(note);
   assert.equal(parsed.data.type, 'Note');
   assert.equal(parsed.data.status, 'draft');
-  assert.match(parsed.data.generated.by, /^context-kit\/\d+\.\d+\.\d+$/);
+  assert.match(parsed.data.generated.by, /^context-kit\/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
   assert.match(parsed.data.generated.at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   assert.match(parsed.body, /^# Finding\n\nZebra crossings need review\.\n$/);
   for (const [path, content] of Object.entries(before)) assert.equal(await readFile(path, 'utf8'), content);

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = fileURLToPath(new URL('../../', import.meta.url));
@@ -52,7 +53,7 @@ async function fixture(t) {
   await exec(process.execPath, [openspecBin, 'store', 'register', store, '--id', 'platform', '--yes', '--json'], { env });
   const run = extra => async (...args) => {
     try {
-      const { stdout } = await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, ...args], { env: { ...env, ...extra } });
+      const { stdout } = await exec(kitHub.file, [...kitHub.args, '--root', workspace, ...args], { env: { ...env, ...extra } });
       return JSON.parse(stdout);
     } catch (error) {
       return JSON.parse(error.stderr || error.stdout);
@@ -61,7 +62,7 @@ async function fixture(t) {
   const hubCli = Object.assign(run({}), { withEnv: run });
   const mcp = async () => {
     const client = new Client({ name: 'specs-test', version: '1.0' });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env, stderr: 'pipe' }));
+    await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env, stderr: 'pipe' }));
     t.after(() => client.close());
     return async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
   };
@@ -390,7 +391,7 @@ test('a contract declared with its change is proposed until the change archives'
   assert.deepEqual(proposed.contracts, [{ spec: 'game-embedding', parties: ['site', 'game'], status: 'proposed' }]);
   assert.deepEqual(await call('list_parties', { store: 'platform' }), proposed);
   assert.deepEqual((await hubCli('specs', 'list', '--store', 'platform')).specs.map(item => item.id), ['shared-auth']);
-  const archive = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', store, 'specs', 'archive', '--ready'], { env })).stdout);
+  const archive = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', store, 'specs', 'archive', '--ready'], { env })).stdout);
   assert.deepEqual([archive.archived.map(item => item.name), archive.valid], [['embed'], true]);
   const canonical = await hubCli('specs', 'parties', '--store', 'platform');
   assert.deepEqual(canonical.contracts, [{ spec: 'game-embedding', parties: ['site', 'game'], status: 'canonical' }]);

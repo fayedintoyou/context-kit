@@ -153,9 +153,26 @@ match npm. Putting it under `vendor/openspec/schemas` doesn't work.
 The build passes `--no-compile-autoload-bunfig --no-compile-autoload-dotenv` (and leaves
 `tsconfig` and `package.json` autoload off, as Bun's defaults are), and the OpenSpec
 child gets the flags above. The reviewer's probe showed that both close the hole. An
-end-to-end scenario guards it with a preload that would write a marker file. Whether a
-global `~/.bunfig.toml` is still read is checked while building slice 1, and the result
-is recorded here.
+end-to-end scenario guards it with a preload that would write a marker file. While building slice 1, a
+global `~/.bunfig.toml` and `$XDG_CONFIG_HOME/.bunfig.toml` with a preload were checked:
+they don't reach the OpenSpec child either, because `--config` replaces them.
+
+Building slice 1 also found three more ways Bun differs from Node. Each is handled so that
+both runtimes behave the same, and the whole suite runs against the executable:
+
+- **As plain Bun, the OpenSpec child auto-installed `picomatch` from npm.** fdir does an
+  optional `require.resolve('picomatch')`. Bun fetched the package into
+  `~/.bun/install/cache` at run time, and cached transpiled code under `~/Library/Caches`.
+  The child now runs with `--no-install` and `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`, so it
+  makes no network access and writes nothing to the home directory. Without the package,
+  fdir falls back to the matcher tinyglobby passes it, as the archive tests show.
+- **Bun's `readdir(…, { recursive: true })` descends into symlinked directories; Node's
+  doesn't.** A mount's planted symlink was therefore walked. `files.mjs` `walk()` now does
+  the breadth-first walk itself, without following links, for OKF bundles, skill hashing and
+  spec-link discovery.
+- **Bun's `realpath` opens the file, so it fails with `EACCES` on an unreadable one.**
+  Node's doesn't. The pack walk in `repo-context.mjs` resolves the parent directory instead,
+  which, with every component already `lstat`ed, is the same check.
 
 ### 3. One executable, three entry points
 

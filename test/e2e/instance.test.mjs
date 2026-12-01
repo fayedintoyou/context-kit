@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { WINDOWS, environment, npm } from './support/platform.mjs';
+import { kitHub } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -24,7 +25,7 @@ test('an initialized workspace runs the core from its own dependencies', async t
   delete env.CONTEXT_KIT_ROOT;
   const workspace = join(base, 'my-context');
 
-  const init = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', workspace, '--kit', `file:${kit}`], { env })).stdout);
+  const init = JSON.parse((await exec(kitHub.file, [...kitHub.args, 'init', workspace, '--kit', `file:${kit}`], { env })).stdout);
   assert.deepEqual(init.core, { spec: `file:${kit}`, pinned: true });
   const manifest = JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8'));
   assert.deepEqual(manifest.dependencies, { 'context-kit': `file:${kit}` });
@@ -54,8 +55,8 @@ test('an initialized workspace runs the core from its own dependencies', async t
 test('init pins the core repository, at a commit when the core is a clean checkout', async t => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-instance-')));
   t.after(() => rm(base, { recursive: true, force: true }));
-  const init = JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', join(base, 'w')])).stdout);
+  const init = JSON.parse((await exec(kitHub.file, [...kitHub.args, 'init', join(base, 'w')])).stdout);
   assert.match(init.core.spec, init.core.pinned ? /^github:fayedintoyou\/context-kit#[0-9a-f]{40}$/ : /^github:fayedintoyou\/context-kit$/);
-  const misuse = await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--kit', 'x', 'list']).catch(error => error);
+  const misuse = await exec(kitHub.file, [...kitHub.args, '--kit', 'x', 'list']).catch(error => error);
   assert.equal(JSON.parse(misuse.stderr).error.code, 'INVALID_INPUT');
 });

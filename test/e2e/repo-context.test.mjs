@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { installedCommand, kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -28,7 +29,7 @@ async function fixture(t) {
   await mkdir(env.HOME);
   const workspace = join(base, 'workspace');
   const run = async (args, { cwd = base, extra = {} } = {}) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env: { ...env, ...extra }, cwd })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env: { ...env, ...extra }, cwd })).stdout) }; }
     catch (error) { return { code: error.code, error: JSON.parse(error.stderr).error }; }
   };
   assert.equal((await run(['init', workspace])).code, 0);
@@ -53,7 +54,7 @@ async function fixture(t) {
   const locate = async (name, path) => assert.equal((await cli(['repos', 'locate', name, path])).code, 0);
   const stdio = async (extra = {}) => {
     const client = new Client({ name: 'repo-context-test', version: '0.0.0' });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace], env: { ...env, ...extra }, cwd: base, stderr: 'pipe' }));
+    await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env: { ...env, ...extra }, cwd: base, stderr: 'pipe' }));
     t.after(() => client.close());
     return client;
   };
@@ -550,7 +551,7 @@ test('open_repo and context_pack are listed over stdio, not over HTTP, where a c
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   await locate('orchard', await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': 'a\n' }));
   const token = 'repo-context-test-token-0123456789abcdef0123';
-  const child = spawn(process.execPath, [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--http', '0'],
+  const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0'],
     { env: { ...env, CONTEXT_KIT_MCP_TOKEN: token }, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill());
   let stderr = '';
@@ -967,7 +968,7 @@ test('the command to read a trimmed context in full is shell-quoted and, run by 
   const { next } = json.truncated.declared;
   assert.equal(next, `read 'team/fruit:/${name}' --frontmatter`);
   const quoted = word => `'${word.replaceAll("'", `'\\''`)}'`;
-  const { stdout } = await exec('/bin/sh', ['-c', `${quoted(process.execPath)} ${quoted(join(kit, 'bin/hub.mjs'))} --root ${quoted(workspace)} ${next}`], { env: { ...process.env, CONTEXT_KIT_ROOT: '' } });
+  const { stdout } = await exec('/bin/sh', ['-c', `${installedCommand('hub').map(quoted).join(' ')} --root ${quoted(workspace)} ${next}`], { env: { ...process.env, CONTEXT_KIT_ROOT: '' } });
   const read = JSON.parse(stdout);
   assert.equal(read.id, name);
   assert.equal(Object.keys(read.frontmatter.context.packs).length, 20);
@@ -1083,7 +1084,7 @@ test('the same commit checked out at two paths, each recorded in its own workspa
   await mkdir(dirname(other), { recursive: true });
   await exec('git', ['clone', '-q', path, other], { env });
   await exec('git', ['remote', 'set-url', 'origin', ORCHARD], { cwd: other, env });
-  const run = async args => JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', copy, ...args], { env, cwd: base })).stdout);
+  const run = async args => JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', copy, ...args], { env, cwd: base })).stdout);
   await run(['repos', 'locate', 'orchard', other]);
   const here = await pack('release');
   const there = await run(['repos', 'pack', 'orchard', 'release']);
@@ -1438,7 +1439,7 @@ test('validate_hubs over HTTP reads no checkout: no git runs and the checkout wa
   await chmod(join(bin, 'git'), 0o755);
   const watched = { ...env, PATH: `${bin}:${env.PATH}` };
   const token = 'repo-context-test-token-0123456789abcdef0123';
-  const child = spawn(process.execPath, [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--http', '0'], { env: { ...watched, CONTEXT_KIT_MCP_TOKEN: token }, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0'], { env: { ...watched, CONTEXT_KIT_MCP_TOKEN: token }, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill());
   let stderr = '';
   const { url } = JSON.parse(await new Promise((resolve, reject) => {

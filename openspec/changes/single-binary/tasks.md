@@ -2,12 +2,12 @@
 
 ## 1. The executable (slice `executable`)
 
-- [ ] 1.1 Add `test/e2e/support/core.mjs` (`hub`, `mcp` and `guard` as `{ file, args }`,
+- [x] 1.1 Add `test/e2e/support/core.mjs` (`hub`, `mcp` and `guard` as `{ file, args }`,
   `installedEntry(name, env)`, `executableOnly`, `nodeOnly(reason)`). Move every e2e
   spawn of the kit's entry points onto it, along with every assertion on a written
   command. Verify that `npm test` stays green under Node with no scenario links
   changed.
-- [ ] 1.2 Add `lib/runtime.mjs`, holding:
+- [x] 1.2 Add `lib/runtime.mjs`, holding:
   - `KIT_ROOT`, `VERSION` and `dataDirectory`
   - `entryCommand`, `entryFiles` and `openSpecRuntime`
   - extraction: digest-named, bytes and modes, a marker, a temporary rename retried on
@@ -16,7 +16,7 @@
 
   Route `lib/hubs.mjs` `KIT_ROOT`, `lib/workspace.mjs` `KIT_ACTOR`, the toolkit write
   guards and `lib/specs/openspec.mjs` through it. Verify with `npm test` under Node.
-- [ ] 1.3 Add the executable's pieces:
+- [x] 1.3 Add the executable's pieces:
   - the `bin/executable.mjs` dispatch, which reports `CORE_FILES_UNWRITABLE` before
     loading an entry
   - export `runGuard()` from `bin/merge-guard.mjs`
@@ -33,7 +33,7 @@
   `core-executable / Run without Node`, `Tripwire from the executable`, `Bun files
   ignored` and `Unwritable data directory`. Check whether a global `~/.bunfig.toml` still
   reaches the OpenSpec child, and record the result in the design.
-- [ ] 1.4 Point these at `entryCommand`/`entryFiles`:
+- [x] 1.4 Point these at `entryCommand`/`entryFiles`:
   - the launcher (`sh` and `.cmd`)
   - the MCP command and the pull hooks
   - the routing skill's direct command
@@ -45,7 +45,7 @@
   `test/e2e/executable.test.mjs` linked to `agent-installation / Entry points name the
   executable`, `Tripwire per workspace` and `Executable gone`, and with the unchanged
   Node `agents` and `merge-guard` suites.
-- [ ] 1.5 Verify the embedded core files and OpenSpec inside the executable, with
+- [x] 1.5 Verify the embedded core files and OpenSpec inside the executable, with
   `test/e2e/executable.test.mjs` linked to `core-executable / Core files on disk` and
   `Specs without Node`. The latter runs a `skip_specs` change and an archive, with no
   `node` on `PATH`. Then run the whole suite against the executable:

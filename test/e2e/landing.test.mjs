@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -161,7 +162,7 @@ async function machine(t) {
     await rm(join(base, 'calls.jsonl'), { force: true });
     let result;
     try {
-      const { stdout } = await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'pr', 'land', ...args], { env: { ...env, ...extraEnv }, cwd });
+      const { stdout } = await exec(kitHub.file, [...kitHub.args, 'pr', 'land', ...args], { env: { ...env, ...extraEnv }, cwd });
       result = { code: 0, json: JSON.parse(stdout) };
     } catch (error) {
       result = { code: error.code, error: JSON.parse(error.stderr.trim().split('\n').pop()).error };
@@ -971,9 +972,9 @@ test('pr land is never offered over MCP, even with writes on', async t => {
   const env = { ...process.env, XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config') };
   delete env.CONTEXT_KIT_ROOT;
   const workspace = join(base, 'workspace');
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', workspace], { env });
+  await exec(kitHub.file, [...kitHub.args, 'init', workspace], { env });
   const client = new Client({ name: 'landing-test', version: '0.0.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, '--allow-write'], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const names = (await client.listTools()).tools.map(tool => tool.name);
   assert.ok(names.includes('capture_note'), 'writes are on');
@@ -1017,7 +1018,7 @@ async function slicedRepository(t) {
   await git(['init', '-q', '-b', 'main']);
   await git(['add', '.']);
   await git(['commit', '-qm', 'Propose deliver']);
-  const status = async () => JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', root, 'specs', 'status', 'deliver'], { env })).stdout);
+  const status = async () => JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', root, 'specs', 'status', 'deliver'], { env })).stdout);
   return { root, put, git, status };
 }
 

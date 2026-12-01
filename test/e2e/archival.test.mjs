@@ -14,6 +14,7 @@ import { rehearseArchive } from '../../lib/specs/archival.mjs';
 import { openSpec } from '../../lib/specs/openspec.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp, nodeOnly } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = fileURLToPath(new URL('../../', import.meta.url));
@@ -58,7 +59,7 @@ async function fixture(t) {
   };
   const commit = async (message = 'Work') => { await git('add', '.'); await git('commit', '-qm', message); };
   const cli = async (...args) => {
-    try { return { code: 0, json: JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', root, ...args], { env })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', root, ...args], { env })).stdout) }; }
     catch (error) { return { code: error.code, json: JSON.parse(error.stderr || error.stdout) }; }
   };
   return { base, root, env, git, change, commit, cli };
@@ -104,7 +105,7 @@ test('MCP returns the same readiness, never offers archiving, and respects addon
   await change('radius', '- [x] Build radius\n');
   await commit();
   const client = new Client({ name: 'archival-test', version: '1.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', root], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', root], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const tools = (await client.listTools()).tools.map(tool => tool.name);
   assert.ok(tools.includes('archivable_changes'));
@@ -114,9 +115,9 @@ test('MCP returns the same readiness, never offers archiving, and respects addon
   const refused = await client.callTool({ name: 'archive_ready', arguments: {} });
   assert.equal(JSON.parse(refused.content[0].text).error.code, 'UNKNOWN_OPERATION');
   const disabled = join(root, 'core-only');
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', disabled, '--addons', 'none'], { env });
+  await exec(kitHub.file, [...kitHub.args, 'init', disabled, '--addons', 'none'], { env });
   const core = new Client({ name: 'archival-disabled', version: '1.0' });
-  await core.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', disabled], env, stderr: 'pipe' }));
+  await core.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', disabled], env, stderr: 'pipe' }));
   t.after(() => core.close());
   assert.ok(!(await core.listTools()).tools.some(tool => tool.name === 'archivable_changes'));
 });
@@ -247,7 +248,7 @@ async function storeFixture(t, { located = ['site', 'game'] } = {}) {
     checkouts[name] = { checkout: await realpath(checkout), git: (...args) => run(checkout, ...args), land };
   }
   const client = new Client({ name: 'archival-store-test', version: '1.0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', root], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', root], env, stderr: 'pipe' }));
   t.after(() => client.close());
   const mcp = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
   return { ...context, store: await realpath(store), storeGit, checkouts, client, mcp };
@@ -692,13 +693,13 @@ const until = async (condition, what) => {
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   // spec: change-archival / A clean rehearsal
-  test(`${signal} during a rehearsal removes the scratch copy, stops OpenSpec and ends the process by that signal`, async t => {
+  test(`${signal} during a rehearsal removes the scratch copy, stops OpenSpec and ends the process by that signal`, nodeOnly('a Node preload slows OpenSpec'), async t => {
     const { base, root, env, change, commit } = await fixture(t);
     await change('alpha', '- [ ] Build alpha\n');
     await commit();
     await put(base, 'slow.cjs', slowArchive);
     const pidfile = join(base, 'archive.pid');
-    const child = spawn(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', root, 'specs', 'archive', '--rehearse'],
+    const child = spawn(kitHub.file, [...kitHub.args, '--root', root, 'specs', 'archive', '--rehearse'],
       { env: { ...env, NODE_OPTIONS: `--require ${join(base, 'slow.cjs')}`, ARCHIVE_PIDFILE: pidfile }, stdio: 'ignore' });
     const exited = new Promise(resolve => child.once('exit', (code, name) => resolve({ code, name })));
     let pid;

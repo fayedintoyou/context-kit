@@ -13,6 +13,7 @@ import { access, constants, mkdir, mkdtemp, realpath, rm, symlink, writeFile } f
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { kitHub } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -38,7 +39,7 @@ async function installed(t, agent) {
   await mkdir(env.HOME);
   await mkdir(env.CODEX_HOME);
   const workspace = join(base, 'workspace');
-  const hub = (...args) => exec(process.execPath, [join(kit, 'bin/hub.mjs'), ...args], { env, cwd: base });
+  const hub = (...args) => exec(kitHub.file, [...kitHub.args, ...args], { env, cwd: base });
   await hub('init', workspace, '--addons', 'none');
   await writeFile(join(workspace, 'hubs/personal/studio.md'),
     '---\ntype: Repository\ntitle: the studio\nresource: https://github.com/example/site\naliases: [example site]\n---\n\nFictional.\n');

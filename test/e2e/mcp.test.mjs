@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -20,10 +21,10 @@ async function fixture(t) {
     OPENSPEC_TELEMETRY: '0', DO_NOT_TRACK: '1', OPENSPEC_NO_UPDATE_CHECK: '1' };
   delete env.CONTEXT_KIT_ROOT;
   const workspace = join(base, 'workspace');
-  await exec(process.execPath, [join(kit, 'bin/hub.mjs'), 'init', workspace], { env });
-  const cli = async (...args) => JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, ...args], { env })).stdout);
+  await exec(kitHub.file, [...kitHub.args, 'init', workspace], { env });
+  const cli = async (...args) => JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', workspace, ...args], { env })).stdout);
   const open = info => async (...flags) => {
-    const transport = new StdioClientTransport({ command: process.execPath, args: [join(kit, 'bin/mcp.mjs'), '--root', workspace, ...flags],
+    const transport = new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, ...flags],
       env, cwd: base, stderr: 'pipe' });
     const client = new Client(info);
     await client.connect(transport);
@@ -144,7 +145,7 @@ test('tool errors return coded isError payloads and keep the session usable', as
 
 test('server rejects unexpected startup arguments with a coded stderr error', async t => {
   const { workspace } = await fixture(t);
-  const error = await exec(process.execPath, [join(kit, 'bin/mcp.mjs'), '--root', workspace, 'extra']).catch(error => error);
+  const error = await exec(kitMcp.file, [...kitMcp.args, '--root', workspace, 'extra']).catch(error => error);
   assert.equal(error.code, 1);
   assert.equal(error.stdout, '');
   assert.equal(JSON.parse(error.stderr).error.code, 'INVALID_INPUT');
