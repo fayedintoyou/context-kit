@@ -38,8 +38,8 @@
   - what not to do
 
   Point README "Install", `getting-started` and the `help` index to it. Verify `node bin/hub.mjs validate`, and check that every command in `SETUP.md` exists in `bin/hub.mjs` usage.
-- [ ] 4.2 After both slices land, re-pin `~/context` to the landed commit, then run `npm install` and `npm run agents -- install` on the Mac. Add a "New machine?" line to the workspace README naming `SETUP.md` and the clone URL. Verify that `context-kit agents status` reports everything installed.
-- [ ] 4.3 Add a `test/manual-checks.md` entry and run it on the owner's Windows PC:
+- [x] 4.2 After both slices land, re-pin `~/context` to the landed commit, then run `npm install` and `npm run agents -- install` on the Mac. Add a "New machine?" line to the workspace README naming `SETUP.md` and the clone URL. Verify that `context-kit agents status` reports everything installed.
+- [x] 4.3 Add a `test/manual-checks.md` entry and run it on the owner's Windows PC:
   - Starting from "follow SETUP.md to join <workspace>", a fresh Claude Code session completes setup.
   - A new session lists `my-repos`.
   - A guarded Bash call passes the PreToolUse guard.
