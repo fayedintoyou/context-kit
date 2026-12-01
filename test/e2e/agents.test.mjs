@@ -1192,7 +1192,7 @@ test('npm and npx bin directories ahead of the launcher do not count against it'
   const run = async args => JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', ...args],
     { env: environment(env, path), cwd: base })).stdout);
   const installed = (await run(['install'])).results.filter(item => item.kind === 'launcher');
-  assert.ok(installed.length >= 1);
+  assert.equal(installed.length, WINDOWS ? 2 : 1, JSON.stringify(installed));
   for (const item of installed) assert.deepEqual([item.path.startsWith(dirname(launcher)), item.onPath], [true, true], JSON.stringify(item));
   const status = (await run(['status'])).items.filter(item => item.kind === 'launcher');
   for (const item of status) assert.deepEqual([item.state, item.onPath], ['installed', true], JSON.stringify(item));
