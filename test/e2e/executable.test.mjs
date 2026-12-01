@@ -470,3 +470,40 @@ test('setup --from with the executable keeps the clone of a commit-pinned worksp
   assert.equal(await exists(join(m.env.CLAUDE_CONFIG_DIR, 'skills')), false);
   assert.equal(await exists(m.env.XDG_BIN_HOME), false);
 });
+
+// The run that found it: a clone one commit behind a source that re-pinned to a release.
+// spec: agent-installation / Stale pin behind a released source
+// spec: agent-installation / Clone brought up to date
+test('setup --from with the executable says to update a stale commit-pinned clone it can\'t fast-forward, and fast-forwards it once clean', executableOnly, async t => {
+  const m = await machine(t, { agents: ['claude'] });
+  const bare = await source(m, `github:fayedintoyou/context-kit#${'c'.repeat(40)}`);
+  const target = join(m.base, 'joined');
+  assert.equal((await m.run(['setup', '--from', bare, target, '--agent', 'claude'])).error?.code, 'CORE_UNRELEASED');
+  const origin = join(m.base, 'origin-workspace');
+  const release = `github:fayedintoyou/context-kit#v${VERSION}`;
+  await pinTo(origin, release);
+  const git = (cwd, ...args) => exec('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd, env: m.env }).then(result => result.stdout.trim());
+  await git(origin, 'commit', '-qam', 'Pin the release');
+  await git(origin, 'push', '-q', bare, 'HEAD:main');
+  const before = await git(target, 'rev-parse', 'HEAD');
+  const readme = join(target, 'hubs/personal/README.md');
+  const changed = (await readFile(readme, 'utf8')) + '\nA local note.\n';
+  await writeFile(readme, changed);
+  const refused = await m.run(['setup', '--from', bare, target, '--agent', 'claude']);
+  assert.equal(refused.error?.code, 'CORE_UNRELEASED', refused.stderr);
+  assert.match(refused.error.message, /git -C .* pull --ff-only/);
+  assert.match(refused.error.message, new RegExp(`pins ${release.replace(/[.#]/g, '\\$&')} on origin/main`));
+  assert.doesNotMatch(refused.error.message, /re-pin/);
+  assert.deepEqual([refused.error.details.upstreamPin, refused.error.details.update.reason], [release, 'dirty']);
+  assert.equal(await git(target, 'rev-parse', 'HEAD'), before);
+  assert.equal(await readFile(readme, 'utf8'), changed);
+  assert.equal(await exists(join(m.env.CLAUDE_CONFIG_DIR, 'skills')), false);
+
+  await git(target, 'checkout', '--', 'hubs/personal/README.md');
+  const joined = await m.run(['setup', '--from', bare, target, '--agent', 'claude'], { extra: { CONTEXT_KIT_RELEASE_URL: 'http://127.0.0.1:9' } });
+  assert.equal(joined.code, 0, joined.stderr);
+  assert.deepEqual([joined.json.clone, joined.json.update.state, joined.json.update.from, joined.json.update.to],
+    ['reused', 'updated', before, await git(origin, 'rev-parse', 'HEAD')]);
+  assert.equal(joined.json.core, storedCore(m.env));
+  assert.ok(joined.json.agents.results.some(item => item.kind === 'skill' && item.action === 'installed'));
+});

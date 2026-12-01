@@ -44,13 +44,29 @@ the version running `setup`:
 
 It then runs that core's `agents install` with the options given, then `repos setup`
 with its defaults, cloning only what `--clone` names. The JSON result has
-`root`, `source`, `clone` (`cloned` or `reused`), `core` (the stored executable's path,
-or the npm command), and the
+`root`, `source`, `clone` (`cloned` or `reused`), `update` for a reused clone (see
+below), `core` (the stored executable's path, or the npm command), and the
 `agents` and `repos` results; check them for `failed`, `conflict`, `refused`,
 `edited`, `kept` or `skipped` items. A directory that already holds a clone of the same source (its `origin`
 matches by host/owner/name, as `repos` compares remotes) is reused, so running it
 again repairs the install. A directory holding anything else fails with
-`TARGET_EXISTS` before anything is written. The source is shown only redacted, so a
+`TARGET_EXISTS` before anything is written.
+
+A reused clone is brought up to date first, as `git pull` would when it is safe:
+setup fetches `origin`, and fast-forwards a checkout whose branch tracks `origin`, has
+no uncommitted changes to tracked files and is only behind. `update` says what happened:
+
+- `updated`, with `from` and `to` commits
+- `current`, with `ahead` when the clone has commits the source doesn't
+- `kept`, with a `reason` and a `message` giving the remedy. The reasons are
+  `fetch-failed` (with the failure's `kind`), `no-upstream` (a detached HEAD or a branch
+  with no upstream on `origin`), `dirty`, `diverged` and `merge-failed` (git refused the
+  fast-forward, as for an untracked file in the way). Setup goes on from the clone as it
+  is, and never touches local work: committing, stashing or rebasing it is yours to decide.
+
+When the executable then refuses the clone's pin with `CORE_UNRELEASED`, the message says
+when the branch it tracks pins a release (update the clone, then run `setup --from`
+again) and when the source couldn't be reached. The source is shown only redacted, so a
 token in its URL never reaches the output. Signing in to a private source is yours
 to do first (`gh auth login`, `gh auth setup-git`); check it with `git ls-remote`.
 

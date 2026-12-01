@@ -403,6 +403,94 @@ test('setup --from into a clone of the same source reuses it and repairs the ins
   assert.ok(await exists(join(base, 'claude/skills/reflect/SKILL.md')));
 });
 
+// A reused clone, its source and the commits between them, for the refresh tests: the source
+// gains a commit registering another repository, after the clone was made.
+const identity = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+const gitIn = (cwd, ...args) => exec('git', args, { cwd, env: { ...process.env, ...identity } }).then(result => result.stdout.trim());
+async function staleClone(machine) {
+  const { base, run } = machine;
+  const { bare } = await pushedWorkspace(machine);
+  const target = join(base, 'joined');
+  assert.equal((await run(['setup', '--from', bare, target, '--agent', 'claude'], offline)).code, 0);
+  const first = join(base, 'first');
+  await repository(first, 'studio', { title: 'the studio', resource: 'https://github.com/me/studio' });
+  await gitIn(first, 'add', '-A');
+  await gitIn(first, 'commit', '-qm', 'Register the studio');
+  await gitIn(first, 'push', '-q', bare, 'HEAD:main');
+  return { bare, target, before: await gitIn(target, 'rev-parse', 'HEAD'), after: await gitIn(first, 'rev-parse', 'HEAD') };
+}
+
+// spec: agent-installation / Clone brought up to date
+test('setup --from fast-forwards a clean clone its source is ahead of, then installs from it', nodeOnly('setup by npm'), async t => {
+  const machine = await fixture(t);
+  const { bare, target, before, after } = await staleClone(machine);
+  const again = await machine.run(['setup', '--from', bare, target, '--agent', 'claude'], offline);
+  assert.equal(again.code, 0, JSON.stringify(again.error));
+  assert.equal(again.json.clone, 'reused');
+  assert.deepEqual(again.json.update, { state: 'updated', branch: 'main', upstream: 'origin/main', from: before, to: after });
+  assert.equal(await gitIn(target, 'rev-parse', 'HEAD'), after);
+  assert.match(await readFile(join(machine.base, 'claude/skills/my-repos/SKILL.md'), 'utf8'), /the studio/);
+  // Once current, a rerun says so.
+  assert.deepEqual((await machine.run(['setup', '--from', bare, target, '--agent', 'claude'], offline)).json.update,
+    { state: 'current', branch: 'main', upstream: 'origin/main' });
+});
+
+// spec: agent-installation / Local work kept
+test('setup --from leaves a clone with local work as it is, says why, and still installs', nodeOnly('setup by npm'), async t => {
+  const machine = await fixture(t);
+  const { bare, target, before } = await staleClone(machine);
+  const setup = async (reason, expected) => {
+    const again = await machine.run(['setup', '--from', bare, target, '--agent', 'claude'], offline);
+    assert.equal(again.code, 0, JSON.stringify(again.error));
+    assert.equal(again.json.update.state, 'kept', JSON.stringify(again.json.update));
+    assert.equal(again.json.update.reason, reason);
+    assert.ok(again.json.update.message.includes(target), again.json.update.message);
+    assert.equal(await gitIn(target, 'rev-parse', 'HEAD'), expected);
+    assert.ok(again.json.agents.results.some(item => item.kind === 'skill' && item.name === 'context-kit'), 'the install ran');
+    return again.json.update;
+  };
+  const room = join(target, 'hubs/personal/room.md');
+  const changed = (await readFile(room, 'utf8')) + '\nA local note.\n';
+  await writeFile(room, changed);
+  assert.equal((await setup('dirty', before)).behind, 1);
+  assert.equal(await readFile(room, 'utf8'), changed);
+  await gitIn(target, 'checkout', '--', 'hubs/personal/room.md');
+
+  await writeFile(join(target, 'notes.txt'), 'mine');
+  await gitIn(target, 'add', 'notes.txt');
+  await gitIn(target, 'commit', '-qm', 'A note of my own');
+  const own = await gitIn(target, 'rev-parse', 'HEAD');
+  assert.deepEqual([(await setup('diverged', own)).ahead, await readFile(join(target, 'notes.txt'), 'utf8')], [1, 'mine']);
+  await gitIn(target, 'reset', '-q', '--hard', before);
+
+  await gitIn(target, 'checkout', '-q', '-b', 'mine');
+  assert.equal((await setup('no-upstream', before)).branch, 'mine');
+  await gitIn(target, 'checkout', '-q', 'main');
+
+  // An untracked file where the source's new commit adds one: git refuses the fast-forward.
+  await repository(target, 'studio', { title: 'my own studio', resource: 'https://github.com/me/studio' });
+  await setup('merge-failed', before);
+  assert.match(await readFile(join(target, 'hubs/personal/studio.md'), 'utf8'), /my own studio/);
+  assert.equal(await gitIn(target, 'status', '--porcelain', '--untracked-files=no'), '');
+});
+
+// spec: agent-installation / Unreachable source
+test('setup --from goes on from a clone whose source can\'t be reached, without the source\'s credentials', nodeOnly('setup by npm'), async t => {
+  const machine = await fixture(t);
+  const { base, env } = machine;
+  const { bare } = await pushedWorkspace(machine);
+  const target = join(base, 'joined');
+  assert.equal((await machine.run(['setup', '--from', bare, target, '--agent', 'claude'], offline)).code, 0);
+  // Nothing listens on port 9 (discard), so the fetch fails at once.
+  const source = 'https://me:SECRET-TOKEN-789@127.0.0.1:9/me/context.git';
+  await gitIn(target, 'remote', 'set-url', 'origin', source);
+  const { stdout, stderr } = await exec(kitHub.file, [...kitHub.args, 'setup', '--from', source, target, '--agent', 'claude'], { env: { ...env, ...offline }, cwd: base });
+  const result = JSON.parse(stdout);
+  assert.deepEqual([result.clone, result.update.state, result.update.reason, result.update.kind], ['reused', 'kept', 'fetch-failed', 'network error']);
+  assert.ok(result.agents.results.length, 'the install ran');
+  assert.ok(!stdout.includes('SECRET-TOKEN') && !stderr.includes('SECRET-TOKEN'), stdout + stderr);
+});
+
 // spec: agent-installation / Occupied target
 test('setup --from refuses a directory holding something else, before writing and without the source\'s credentials', async t => {
   const { base, env, run } = await fixture(t);
