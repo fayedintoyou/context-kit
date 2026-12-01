@@ -109,7 +109,7 @@ cd "$(mktemp -d)" && case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) a=context-kit-linux-x64 ;;
   MINGW*-x86_64|MSYS*-x86_64) a=context-kit-windows-x64.exe ;;
   *) echo "No Context Kit executable for $(uname -s) $(uname -m)" >&2; false ;;
-esac && u=https://github.com/fayedintoyou/context-kit/releases/download/v0.2.0 &&
+esac && u=https://github.com/fayedintoyou/context-kit/releases/download/v0.2.1 &&
 curl -fsSLO "$u/$a" && curl -fsSLO "$u/SHA256SUMS" &&
 want=$(grep " $a\$" SHA256SUMS | cut -d' ' -f1) &&
 { [ -n "$want" ] || { echo "SHA256SUMS lists no $a" >&2; false; }; } &&
@@ -123,7 +123,7 @@ In PowerShell:
 ```powershell
 $ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
 $d = Join-Path $env:TEMP "context-kit-$(Get-Random)"; New-Item -ItemType Directory $d | Out-Null; Set-Location $d
-$a = 'context-kit-windows-x64.exe'; $u = 'https://github.com/fayedintoyou/context-kit/releases/download/v0.2.0'
+$a = 'context-kit-windows-x64.exe'; $u = 'https://github.com/fayedintoyou/context-kit/releases/download/v0.2.1'
 Invoke-WebRequest -UseBasicParsing "$u/$a" -OutFile $a; Invoke-WebRequest -UseBasicParsing "$u/SHA256SUMS" -OutFile SHA256SUMS
 $want = ((Get-Content SHA256SUMS | Where-Object { $_ -match " $([regex]::Escape($a))$" }) -split '\s+')[0]
 $have = (Get-FileHash $a -Algorithm SHA256).Hash.ToLower()
@@ -138,8 +138,8 @@ With no workspace yet, run the same command with its last part changed to create
 PowerShell reads an unquoted `claude,codex` as two arguments, so keep the quotes
 there. Name the agents the person uses in `--agent`: `claude`, `codex`, `gemini`,
 `copilot`, `cursor` or `all`. Running the same command again is safe: `setup --from`
-reuses the clone and repairs the install. Releases after v0.2.0 also bring the clone up
-to date first when they safely can; with v0.2.0, see `CORE_UNRELEASED` in step 4.
+reuses the clone, brings it up to date first when it safely can, and repairs the
+install.
 
 Setup copies the executable into the person's data directory (the store), and everything it installs runs that
 copy, so the download can be deleted afterwards. Never save the executable as
@@ -150,7 +150,7 @@ copy, so the download can be deleted afterwards. Never save the executable as
 The command prints one JSON object. Check:
 
 - `clone` is `cloned` or `reused`, and `core` is the stored executable that installed it.
-- For a reused clone, newer releases add `update`: `updated` or `current` is fine. On
+- For a reused clone, `update` says what happened to it: `updated` or `current` is fine. On
   `kept`, report its `reason` and `message` to the person. Setup went on from the clone
   as it was, which may be behind its source. Ask before committing, stashing or
   rebasing anything in it: that is the person's work.
@@ -176,7 +176,7 @@ On an error the JSON is on stderr as `{"error": {"code", "message"}}`:
   `origin/...` branch (`HEAD (no branch)`, or a branch that tracks none), `git -C <dir>
   show origin/HEAD:package.json` shows the source's pin. If its `context-kit` names a
   release (`#v<version>`), ask the person how to bring the clone onto the source's
-  branch. Newer releases say in the message when the source pins a release.
+  branch. The message also says when the source pins a release.
 
   When the clone is current, the workspace itself pins a commit. Either use "With
   Node.js instead" below, or ask the person to re-pin the workspace to a release on a
@@ -245,7 +245,7 @@ A machine that already has Node.js 22 or newer can run the same setup with `npx`
 workspace pinned to a core commit needs it:
 
 ```sh
-npx -y github:fayedintoyou/context-kit#v0.2.0 setup --from <workspace-git-url> --agent claude,codex
+npx -y github:fayedintoyou/context-kit#v0.2.1 setup --from <workspace-git-url> --agent claude,codex
 ```
 
 In Windows PowerShell 5.1 run `npx.cmd`, never `npx`: the default execution policy
