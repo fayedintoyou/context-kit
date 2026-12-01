@@ -115,7 +115,7 @@ Tests start the kit through `test/e2e/support/core.mjs`, never `bin/*.mjs` direc
 - `nodeOnly(reason)` skips a test that needs Node itself. Each one is listed here with its
   reason:
 
-  - `agents`: the three `setup` tests: setup by npm.
+  - `agents`: the six `setup` tests: setup by npm.
   - `agents`: *an install killed right after a swap …* and *a kill right after a swap
     between --link and copy …*: a Node preload kills the install.
   - `agents`: *a harness writing its config …*, *a writer racing every attempt …* and *a

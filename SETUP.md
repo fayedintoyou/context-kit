@@ -19,8 +19,9 @@ Each step gives the command for each shell where they differ.
 
 Context Kit is one executable, so the machine needs no Node.js. You need git, and the
 GitHub CLI (`gh`) for a private workspace. Check what is there: `git --version`, `gh
---version`. Install only what is missing; a message that a package is already
-installed is fine.
+--version`. In PowerShell on Windows, reload `PATH` in the same command first (below):
+a tool installed after the agent started looks missing without it. Install only what is
+missing; a message that a package is already installed is fine.
 
 - **macOS:** `xcode-select --install` for git if `git --version` offers it, and `brew
   install gh`.
@@ -42,12 +43,13 @@ installed is fine.
   If an install hasn't finished after five minutes, stop and ask them to look for
   the prompt (a flashing shield on the taskbar).
 
-  A shell started before the install doesn't see the new tools, and an agent can't
-  restart its own shell. In PowerShell, reload `PATH` in the same command as the next
-  step, every time until the agent restarts:
+  A shell started before an install doesn't see the new tools, whether this agent or
+  the person ran it, and an agent can't restart its own shell. In PowerShell, reload
+  `PATH` in the same command as each later step, starting with the version checks, every
+  time until the agent restarts:
 
   ```powershell
-  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User'); git --version
+  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User'); git --version; gh --version
   ```
 
   Without PowerShell (Git Bash only) there is no such reload: stop here and ask the
@@ -136,7 +138,8 @@ With no workspace yet, run the same command with its last part changed to create
 PowerShell reads an unquoted `claude,codex` as two arguments, so keep the quotes
 there. Name the agents the person uses in `--agent`: `claude`, `codex`, `gemini`,
 `copilot`, `cursor` or `all`. Running the same command again is safe: `setup --from`
-reuses the clone and repairs the install.
+reuses the clone and repairs the install. Releases after v0.2.0 also bring the clone up
+to date first when they safely can; with v0.2.0, see `CORE_UNRELEASED` in step 4.
 
 Setup copies the executable into the person's data directory (the store), and everything it installs runs that
 copy, so the download can be deleted afterwards. Never save the executable as
@@ -147,6 +150,10 @@ copy, so the download can be deleted afterwards. Never save the executable as
 The command prints one JSON object. Check:
 
 - `clone` is `cloned` or `reused`, and `core` is the stored executable that installed it.
+- For a reused clone, newer releases add `update`: `updated` or `current` is fine. On
+  `kept`, report its `reason` and `message` to the person. Setup went on from the clone
+  as it was, which may be behind its source. Ask before committing, stashing or
+  rebasing anything in it: that is the person's work.
 - In `agents.results`, items are `installed`, `updated` or `unchanged`, or
   `unsupported` where an agent has no such feature (Codex has no command guard).
   Report any `failed`, `conflict`, `refused`, `edited`, `kept` or `skipped` item to
@@ -159,9 +166,21 @@ On an error the JSON is on stderr as `{"error": {"code", "message"}}`:
 
 - `TARGET_EXISTS`: the directory holds something else. Ask the person where the
   workspace should go, and pass that directory.
-- `CORE_UNRELEASED`: the workspace pins a core commit rather than a release, which only
-  npm installs. The clone is kept. Either use "With Node.js instead" below, or ask the
-  person to re-pin the workspace to a release on a machine with Node (`docs/release.md`).
+- `CORE_UNRELEASED`: the clone pins a core commit rather than a release, which only npm
+  installs. The clone is kept. If `setup --from` reused a clone, first check whether only
+  the clone is behind, since its source may already pin a release. Run `git -C <dir>
+  fetch origin`, then `git -C <dir> status -sb`, where `<dir>` is the workspace directory.
+  `[behind N]` with no `ahead` and no changed files: run `git -C <dir> pull --ff-only`,
+  then step 3 again. A clone that is behind and also has changes or commits of its own:
+  stop and ask the person what to do with them first. When `status -sb` shows no
+  `origin/...` branch (`HEAD (no branch)`, or a branch that tracks none), `git -C <dir>
+  show origin/HEAD:package.json` shows the source's pin. If its `context-kit` names a
+  release (`#v<version>`), ask the person how to bring the clone onto the source's
+  branch. Newer releases say in the message when the source pins a release.
+
+  When the clone is current, the workspace itself pins a commit. Either use "With
+  Node.js instead" below, or ask the person to re-pin the workspace to a release on a
+  machine with Node (`docs/release.md`).
 - `CHECKSUM_MISMATCH` or `DOWNLOAD_FAILED`: the pinned release couldn't be fetched
   intact. Nothing was installed; stop and tell the person.
 

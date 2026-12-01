@@ -65,7 +65,8 @@ npx -y github:fayedintoyou/context-kit#v0.2.0 setup ~/context --addons reflect,r
 
 On another machine, `setup --from <workspace-git-url>` joins that workspace instead:
 it clones it, installs the core it pins, installs it into your agents and records
-this machine's checkouts of its repositories. Running it again repairs the install.
+this machine's checkouts of its repositories. Running it again brings the clone up to
+date when it safely can and repairs the install.
 
 `setup` creates the workspace pinned to the core's release. The executable puts
 itself in its store, and npx runs `npm install`. Then it installs the core into Claude
