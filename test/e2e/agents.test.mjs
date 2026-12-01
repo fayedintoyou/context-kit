@@ -1179,6 +1179,25 @@ test('the launcher runs the workspace from any directory, with or without its di
   }
 });
 
+// spec: agent-installation / Under npm run or npx
+test('npm and npx bin directories ahead of the launcher do not count against it', async t => {
+  const { base, env, workspace } = await fixture(t);
+  const launcher = join(env.HOME, '.local/bin/context-kit');
+  // As under `npx` or `npm run`: the core's own context-kit bin comes first on PATH.
+  const npmBin = join(base, 'npx-cache', 'node_modules', '.bin');
+  await mkdir(npmBin, { recursive: true });
+  await writeFile(join(npmBin, 'context-kit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  await writeFile(join(npmBin, 'context-kit.cmd'), '@exit /b 0\r\n');
+  const path = { PATH: [npmBin, dirname(launcher), env.PATH].join(delimiter) };
+  const run = async args => JSON.parse((await exec(process.execPath, [join(kit, 'bin/hub.mjs'), '--root', workspace, 'agents', ...args],
+    { env: environment(env, path), cwd: base })).stdout);
+  const installed = (await run(['install'])).results.filter(item => item.kind === 'launcher');
+  assert.equal(installed.length, WINDOWS ? 2 : 1, JSON.stringify(installed));
+  for (const item of installed) assert.deepEqual([item.path.startsWith(dirname(launcher)), item.onPath], [true, true], JSON.stringify(item));
+  const status = (await run(['status'])).items.filter(item => item.kind === 'launcher');
+  for (const item of status) assert.deepEqual([item.state, item.onPath], ['installed', true], JSON.stringify(item));
+});
+
 // spec: agent-installation / Run from anywhere on Windows
 test('on Windows, context-kit.cmd beside the launcher runs the workspace through cmd, and uninstall removes both', windowsOnly, async t => {
   const { base, env, workspace, agents } = await fixture(t);
