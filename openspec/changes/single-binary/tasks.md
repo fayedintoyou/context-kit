@@ -3,8 +3,9 @@
 ## 1. The executable (slice `executable`)
 
 - [ ] 1.1 Add `test/e2e/support/core.mjs` (`hub`, `mcp` and `guard` as `{ file, args }`,
-  `executableOnly`, `nodeOnly(reason)`), and move every e2e spawn of the kit's entry
-  points onto it. Verify that `npm test` stays green under Node with no scenario links
+  `installedEntry(name, env)`, `executableOnly`, `nodeOnly(reason)`). Move every e2e
+  spawn of the kit's entry points onto it, along with every assertion on a written
+  command. Verify that `npm test` stays green under Node with no scenario links
   changed.
 - [ ] 1.2 Add `lib/runtime.mjs`, holding:
   - `KIT_ROOT`, `VERSION` and `dataDirectory`
@@ -64,10 +65,14 @@
   - gives the platform asset name
 
   Make `coreSpec()` return the release pin in the executable, and under Node when the
-  clean checkout's HEAD has tag `v<version>`. Add the `version` command to `bin/hub.mjs`
+  clean checkout's HEAD has tag `v<version>`. Make `pinnedCoreSpec()` pin `#v<VERSION>`
+  for an installed copy whose tag exists, deriving the repository URL from `github:`,
+  `git+https:` and `git+file:` forms. Add the `version` command to `bin/hub.mjs`
   and help. Verify with `test/e2e/executable.test.mjs` linked to `core-executable /
   Version of the executable` and `New workspace pin`, and with `test/e2e/instance.test.mjs`
-  linked to `Version under Node` and `Node init at a release tag`.
+  linked to `Version under Node`, `Node init at a release tag` and `Node setup from an
+  installed release`. The last uses a copy of the kit without `.git`, whose repository
+  is a local bare repository holding the tag.
 - [ ] 2.2 Implement the store at `versions/<owner>/<repo>/<version>/`:
   - a copy (a clone where possible) of the running file
   - downloads verified against `SHA256SUMS`
@@ -92,7 +97,9 @@
 - [ ] 2.4 Make `setup <dir>` and `setup --from` in the executable install the pin into the
   store and run the stored executable, with no npm, reporting `core` as its path.
   `setup --from` of a commit-pinned workspace keeps the clone and fails
-  `CORE_UNRELEASED`. `init`'s `next` names the launcher in the executable. Verify with
+  `CORE_UNRELEASED`. In the executable, `init`'s `next` names the running executable,
+  and a dev build adds a warning that its pin names an unpublished tag. Pass
+  `CONTEXT_KIT_DELEGATED` to the stored executable. Verify with
   `test/e2e/executable.test.mjs` linked to `agent-installation / Create with the
   executable`, `Join with the executable` and `Join a workspace pinned to a commit`, with
   no `npm` or `node` on `PATH`.
@@ -108,6 +115,7 @@
 
   Add `docs/release.md`, covering:
   - cutting and promoting releases, and never moving a tag
+  - dev builds, and upgrading a pin on a machine with Node
   - the trust model, with immutable releases as an owner setting
   - deferred work: digest pinning, pruning, and a pin-rewriting command
 
@@ -118,7 +126,7 @@
   - the launcher in place of `npm run` in steps 4, 6 and 8
   - not saving the download as `~/.local/bin/context-kit`
 
-  Keep the `npx` path as the alternative. Update README "Install", the `getting-started`
+  Keep the `npx` path as the alternative, pinned to `#v0.2.0`. Update README "Install", the `getting-started`
   and `addons-and-install` help references, and `docs/next.md`. Verify with `node
   bin/hub.mjs validate` and `test/e2e/help.test.mjs`, and check that every command in
   `SETUP.md` exists in the usage.
@@ -128,7 +136,8 @@
 - [ ] 3.0 Parent session, before the tag: on the Raspberry Pi, run a `linux-arm64`
   executable from the `release.yml` artifacts (`version`, `help`, and `specs list` in a
   repository with specs). Record `uname -m` and `getconf PAGESIZE`. Verify that the
-  commands succeed.
+  commands succeed. If they don't, the Pi stays on npm and the release notes limit
+  linux-arm64 (see the design's Migration Plan).
 - [ ] 3.1 After both slices land and the parent session has run 3.0, run `release.yml` by
   `workflow_dispatch` on main. Once it is green, push tag `v0.2.0` and check that the
   GitHub release is a pre-release with five executables, `SHA256SUMS` and attestations.

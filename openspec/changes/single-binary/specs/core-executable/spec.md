@@ -30,7 +30,7 @@ The executable SHALL carry the core's own files (bundled skills, addon manifests
 - **THEN** the installed bundled skills are links into that directory's `skills/`, help returns the reference's text, and the second install reports the skills unchanged
 
 #### Scenario: Unwritable data directory
-- **WHEN** `XDG_DATA_HOME` names a directory that can't be written and the executable runs `list`
+- **WHEN** `XDG_DATA_HOME` names a path where the directory can't be created, such as a regular file, and the executable runs `list`
 - **THEN** it fails with `CORE_FILES_UNWRITABLE` naming that directory, as JSON on stderr
 
 ### Requirement: OpenSpec in the executable
@@ -52,7 +52,7 @@ The executable SHALL carry its pinned OpenSpec CLI, with its schemas, as one bun
 - **THEN** it reports the version in its `package.json`, runtime `node` and its core directory
 
 ### Requirement: Release pins
-A core pin (`context-kit` in a workspace's `package.json`) SHALL name a release when it is a GitHub repository at a tag `v<version>`. `init` and `setup` SHALL pin a release when the core is one: always from the executable, which names its own; under Node, when the core is a clean checkout at its version's tag.
+A core pin (`context-kit` in a workspace's `package.json`) SHALL name a release when it is a GitHub repository at a tag `v<version>`. `init` and `setup` SHALL pin a release when the core is one: from the executable, its own; under Node, a clean checkout at its version's tag, or for `setup` an installed copy whose version's tag exists.
 
 #### Scenario: New workspace pin
 - **WHEN** the executable runs `init` for a new workspace
@@ -61,6 +61,10 @@ A core pin (`context-kit` in a workspace's `package.json`) SHALL name a release 
 #### Scenario: Node init at a release tag
 - **WHEN** a clean checkout of the core whose HEAD is tagged `v<its version>` runs `init` under Node
 - **THEN** the new workspace pins `context-kit` to that tag rather than the commit
+
+#### Scenario: Node setup from an installed release
+- **WHEN** a copy of the core that is not a git checkout, whose repository has the tag `v<its version>`, runs `setup` under Node
+- **THEN** the new workspace pins `context-kit` to that tag
 
 ### Requirement: Executable store
 The executable SHALL install a release into `<data>/context-kit/versions/<owner>/<repo>/<version>/`, copying its own file when it is that release and otherwise downloading the platform's asset from the pin's GitHub release (or `CONTEXT_KIT_RELEASE_URL`) and checking it against the release's `SHA256SUMS`. A mismatch SHALL fail `CHECKSUM_MISMATCH`, installing nothing. A stored version is never replaced.

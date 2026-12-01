@@ -45,8 +45,9 @@ command the adapter uses.
 - CI and releases:
   - A required `executable` check runs the end-to-end suite against a Linux x64 build on
     every pull request.
-  - A release workflow builds all five targets and runs the suite against the built
-    executable on Linux x64 and arm64, macOS and Windows. On a `v*` tag it publishes the
+  - A release workflow builds all five targets. It runs the suite against the built
+    executable on Linux x64 and arm64 and on macOS arm64 and x64. On Windows it runs the
+    Windows job's suites plus the executable's own tests. On a `v*` tag it publishes the
     executables and `SHA256SUMS` as a GitHub pre-release.
 - `SETUP.md` leads with the executable. The `npx` path stays documented and supported for
   machines that already have Node.

@@ -83,8 +83,8 @@ The build collects:
 - `package.json`, `README.md`, `SETUP.md`
 - `skills/**`, `addons/**` and `examples/**`. `examples/` is the hub the default root
   lists under Node.
-- `vendor/openspec/package.json`, `vendor/openspec/dist/cli/index.js` and
-  `vendor/schemas/**`
+- `vendor/openspec/package.json`, `vendor/openspec/dist/cli/index.js`,
+  `vendor/schemas/**`, and an empty `vendor/bunfig.toml`
 
 Each file is stored as base64 bytes with its mode, so nothing is re-encoded. They go into
 `.build/embedded.json` (`{version, digest, files}`) with a SHA-256 digest over the sorted
@@ -200,14 +200,33 @@ The release is then `v<semver>` of `<owner>/<repo>`. Any other form (a commit, b
 `file:` or registry spec) is `unreleased`.
 
 `init` and `setup` run from the executable write `<repository>#v<VERSION>`, where
-`repository` is already `github:fayedintoyou/context-kit` in `package.json`. Under Node,
-`coreSpec()` writes the tag instead of the commit when the clean checkout's HEAD carries
-the tag `v<version>`, so workspaces created by `npx …#v0.2.0` pin a release too. npm
-installs the same tag, so a workspace can have machines on either path.
+`repository` is already `github:fayedintoyou/context-kit` in `package.json`.
+
+Under Node:
+
+- `coreSpec()` writes the tag instead of the commit when the clean checkout's HEAD
+  carries the tag `v<version>`.
+- `pinnedCoreSpec()` (`setup`) handles an installed copy, as `npx` runs, which has no
+  git. It pins `#v<VERSION>` when `VERSION` has no prerelease suffix and `git ls-remote
+  <repository> refs/tags/v<VERSION>` resolves. Only otherwise does it fall back to the
+  default branch's HEAD commit, as today.
+- The version changes only at a release, so a copy reporting `0.2.0` is that release or
+  unreleased work after it. The tag is the better pin of the two: today's fallback can
+  name code that never ran.
+- The repository URL is derived from `package.json` `repository` for `github:`,
+  `git+https:` and `git+file:` forms. The last one lets the end-to-end test point it at
+  a local bare repository.
+- `SETUP.md`'s `npx` commands name the release (`github:fayedintoyou/context-kit#v0.2.0`).
+
+So workspaces created on the npm path pin a release too. npm installs the same tag, so a
+workspace can have machines on either path.
 
 *Dev builds aren't releases:* the build script stamps `<version>-dev.<short sha>`
-unless `--release` is passed, and only the release workflow passes it. A local or PR
-build can never be stored, or pinned, as a real release.
+unless `--release` is passed, and only the release workflow passes it. A dev build
+stores itself under that version and pins `#v<version>-dev.<sha>`, a tag that doesn't
+exist. That is what the tests need, but a workspace a dev build creates can't be joined
+by npm or by another machine. `init` and `setup` from a dev build therefore add a warning
+to their result saying so, and `docs/release.md` says the same.
 
 *Why not a second pin in `context-kit.json`:* two pins drift. `context-kit.json` also
 rejects unknown keys today, so a second pin would need a format change. One pin also lets
@@ -261,18 +280,27 @@ recorded in `docs/release.md`.
 `agents install` from the executable reads the workspace's pin before writing anything:
 
 - **An unreleased pin:** it fails with `CORE_UNRELEASED`. The message names the npm path
-  for that pin (`npm ci` then `npm run agents -- install`) and how to re-pin to a
-  release.
+  for that pin (`npm install`, or `npm ci` with a lockfile, then `npm run agents --
+  install`) and how to re-pin to a release on a machine with Node.
 - **Otherwise:** the target is the pinned release, or its own release when the workspace
   pins none (a bare hub directory). It installs the target into the store, by copy or
   download. Unless the running file is that stored executable, it runs the stored one
   with the same arguments and relays its stdout, stderr and exit code (a signal becomes
   exit code 1).
 
-The delegated child gets `CONTEXT_KIT_DELEGATED=1`, and a run that sees it never
-delegates again, whatever its path looks like. This avoids comparing paths across
-`/private/var`, case-insensitive file systems and 8.3 names. So every entry point names
-the store, never a download. That is why `SETUP.md` can say the download may be deleted.
+"Is the one running" is decided in two ways:
+
+- **A marker.** A run started with `CONTEXT_KIT_DELEGATED=1` (by delegation, or by
+  `setup` calling the stored executable) never delegates again. It removes the variable
+  from its own environment on reading it, so the children it starts, such as `repos
+  setup`'s clones, don't inherit it.
+- **Otherwise,** as when the launcher starts the stored executable, it compares the real
+  paths of `process.execPath` and the stored file, ignoring case on Windows and macOS. A
+  mismatch the comparison misses, such as an 8.3 name, costs only one extra start: the
+  delegated child carries the marker.
+
+So every entry point names the store, never a download. That is why `SETUP.md` can say
+the download may be deleted.
 
 `setup` and `setup --from` always install the pinned release into the store, then run the
 stored executable for `agents install` and `repos setup`. Entry points then name the
@@ -303,7 +331,17 @@ Tests that need Node itself skip with a reason under the executable, listed in
 - preloads, through `--import` and `NODE_OPTIONS` fault injection
 - the npm setup path: `--kit file:` and `node_modules/context-kit`
 
-The new `core-executable` scenarios run only against the executable (`executableOnly`).
+The new `core-executable` scenarios run only against the executable (`executableOnly`),
+except `Version under Node`, `Node init at a release tag` and `Node setup from an
+installed release`, which are `nodeOnly`.
+
+Some tests assert the commands that were written, not just run them. Those use
+`installedEntry(name, env)` from the same helper. Under Node it is the checkout's
+script. In the executable it is the test executable in slice 1, and `storedCore(env)`
+from slice 2.
+
+`Unwritable data directory` points `XDG_DATA_HOME` at a regular file, which fails the
+same way on every platform.
 Their evidence is the `executable` job, and the release workflow's matrix. This follows
 the `windowsOnly` precedent.
 
@@ -360,9 +398,15 @@ commands per OS:
 The downloaded file can be deleted afterwards, because the store holds the pinned
 release. It must not be saved as `~/.local/bin/context-kit`, where the launcher goes.
 Steps 4, 6 and 8 use the launcher (`~/.local/bin/context-kit …`, or `context-kit.cmd`
-on Windows) instead of `npm run`. The messages that name npm (the pull hook's failure
-text, `init`'s `next`, and `LAUNCHER_BROKEN`) name the launcher when the executable
-writes them. The `npx` commands stay as "With Node.js already installed". The documented
+on Windows) instead of `npm run`. When the executable writes the messages that name npm,
+they name something else:
+
+- the pull hook's failure text and `LAUNCHER_BROKEN` name the launcher
+- `init`'s `next`, written before any launcher exists, names the running executable:
+  `<exe> --root <dir> agents install`
+
+Upgrades (changing the pin) are done on a machine with Node, as Decision 4 says. Both
+`SETUP.md` and `docs/release.md` say so. The `npx` commands stay as "With Node.js already installed". The documented
 version is explicit (`v0.2.0`) rather than `latest`: download URLs work for a
 pre-release, but `latest` skips pre-releases. Promotion and doc bumps are in
 `docs/release.md`.
@@ -406,5 +450,12 @@ pre-release, but `latest` skips pre-releases. Promotion and doc bumps are in
    - check `agents status`, the MCP server and a pull hook
    - promote the release when satisfied
 
-Rollback: a machine can return to the npm path with `npm ci && npm run agents -- install`
-in the workspace. That rewrites the entry points to Node. The tag pin works for both.
+Rollback: a machine can return to the npm path with `npm install` (`npm ci` with a
+lockfile), then `npm run agents -- install` in the workspace. That rewrites the entry
+points to Node, and the tag pin works for both. The Node install takes over this
+workspace's executable-form tripwire entry too, since ownership is by root for that
+form. `Tripwire per workspace` covers the switch in both directions.
+
+If task 3.0 fails on the Pi (16K pages or a 32-bit OS), the Pi stays on the npm path,
+and the release notes limit linux-arm64 to 64-bit, 4K-page kernels. The tag is not held
+back for it.

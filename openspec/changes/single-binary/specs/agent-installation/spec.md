@@ -45,5 +45,5 @@ When the executable runs `agents install`, the launcher, MCP registrations, pull
 - **THEN** the settings hold both tripwire entries after the installs, and the second workspace's entry is still there and reported installed after the uninstall
 
 #### Scenario: Executable gone
-- **WHEN** the executable that installed a workspace is deleted
+- **WHEN** the executable that the installed entry points name is deleted
 - **THEN** the launcher fails with `LAUNCHER_BROKEN` naming that path, and `agents status` reports the MCP registrations `broken`
