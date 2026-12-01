@@ -25,18 +25,21 @@ command the adapter uses.
   `context-kit mcp` the MCP server, and `context-kit merge-guard` the tripwire.
   `agents install` run from the executable points the launcher, MCP registrations, pull
   hooks and tripwire at that executable by absolute path.
+- The executable ignores `bunfig.toml` and `.env` in the directory it runs in, and so
+  does the OpenSpec it runs. Bun would otherwise load them.
 - A new `version` command reports the core's version, how it runs (`node` or
   `executable`), and the workspace's core pin.
 - Release pins. A workspace pinned to `github:<owner>/<repo>#v<version>` names a release,
   which npm and the executable both honor. `init` and `setup` run from the executable
-  write that pin for their own release.
-- An executable store at `<data>/context-kit/versions/<version>/`. A release is installed
-  there from the running file when it is that release. Otherwise it is downloaded from
+  write that pin for their own release. Under Node, they write it when the core is a
+  clean checkout at its release tag.
+- An executable store at `<data>/context-kit/versions/<owner>/<repo>/<version>/`. A
+  release is installed there by copying the running file when it is that release. Otherwise it is downloaded from
   the pin's GitHub release and checked against the release's `SHA256SUMS`. The store
   never replaces a version in place.
-- `agents install` from the executable follows the workspace's pin. It runs the store's
-  executable for another pinned release, and refuses `CORE_UNRELEASED` for a pin that
-  names no release, such as a commit.
+- `agents install` from the executable always runs from the store, as the workspace's
+  pinned release, so entry points never name a download. It refuses `CORE_UNRELEASED`
+  for a pin that names no release, such as a commit.
 - `setup <dir>` and `setup --from` run from the executable without npm. On a new machine,
   setup becomes: download one file, check its checksum, run it.
 - CI and releases:
@@ -59,9 +62,14 @@ command the adapter uses.
 
 ### Modified Capabilities
 
-- `agent-installation`: adds `Installed from the executable` (where entry points point)
-  and `Setup from the executable` (setup and join without npm). The existing requirements,
-  including `One-command setup` and the npm path, are unchanged.
+- `agent-installation`:
+  - adds `Installed from the executable`: where entry points point, and a tripwire owned
+    per workspace
+  - modifies `One-command setup`: a workspace pins a core version, which setup installs
+    by npm or from the executable into its store, with scenarios for creating, joining,
+    and joining a workspace pinned to a commit
+
+  The npm path's behavior is unchanged.
 
 ## Impact
 

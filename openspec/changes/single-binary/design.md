@@ -42,6 +42,17 @@ Spike evidence, from this branch with Bun 1.4.5 on macOS arm64:
 - With the runtime changes, the full Node suite still passes: 608 tests, 603 pass,
   5 skipped.
 
+The independent plan review probed the spike build and found three things this design
+now handles:
+
+- Bun 1.4.5 executables autoload `bunfig.toml` (including `preload`) and `.env` from the
+  working directory by default. A repository's preload ran inside `context-kit help` and
+  `merge-guard`.
+- The OpenSpec bundle without `schemas/` rejects `skip_specs` changes ("unknown schema
+  'spec-driven'"), so `archive` fails.
+- With one shared executable, the tripwire entry is shared too, so uninstalling one
+  workspace removes another's entry.
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -70,12 +81,14 @@ Spike evidence, from this branch with Bun 1.4.5 on macOS arm64:
 The build collects:
 
 - `package.json`, `README.md`, `SETUP.md`
-- `skills/**`
-- `addons/**`
-- `vendor/openspec/package.json` and `vendor/openspec/dist/cli/index.js`
+- `skills/**`, `addons/**` and `examples/**`. `examples/` is the hub the default root
+  lists under Node.
+- `vendor/openspec/package.json`, `vendor/openspec/dist/cli/index.js` and
+  `vendor/schemas/**`
 
-It writes them into `.build/embedded.json` (`{version, digest, files}`) with a SHA-256
-digest over the sorted entries. A generated entry module imports that JSON, sets
+Each file is stored as base64 bytes with its mode, so nothing is re-encoded. They go into
+`.build/embedded.json` (`{version, digest, files}`) with a SHA-256 digest over the sorted
+entries. A generated entry module imports that JSON, sets
 `globalThis.__CONTEXT_KIT_EMBEDDED__`, and only then dynamically imports
 `bin/executable.mjs`. The core has no on-disk templates: `init` writes its files from
 inline strings, so nothing else is needed.
@@ -100,12 +113,26 @@ every recorded `source` path, the same as under Node.
 - Extracting next to the executable: the executable may sit in a read-only or temporary
   directory.
 
-An unwritable data directory fails with a coded error before any command runs.
+An unwritable data directory doesn't throw at import. `lib/runtime.mjs` records the
+failure, and `bin/executable.mjs` reports it as `{"error": {"code":
+"CORE_FILES_UNWRITABLE"}}` before loading any entry. The tripwire doesn't need the
+files, so it still runs. The rename is retried briefly on `EPERM`/`EBUSY`, since Windows
+Defender can hold freshly written files.
+
+*The toolkit checkout:* under Node, `KIT_ROOT` is the checkout, so `--root <checkout>`
+and the guards that refuse writes inside the toolkit (`capture`, `repos add`, `mounts`)
+recognise it. In the executable, a directory is also the toolkit when it, or an ancestor,
+holds `addons/core/addon.json` and a `package.json` named `context-kit`. With no
+`--root`, the default root is the extracted copy, which lists the example hub as Node
+does.
 
 ### 2. OpenSpec: a bundled script run with `BUN_BE_BUN`
 
-The adapter's command becomes `[process.execPath, <KIT_ROOT>/vendor/openspec/dist/cli/
-index.js, …args]`, with `BUN_BE_BUN=1` added to that child's environment only. Under
+The adapter's command becomes `[process.execPath, --no-env-file,
+--config=<KIT_ROOT>/vendor/bunfig.toml, <KIT_ROOT>/vendor/openspec/dist/cli/index.js,
+…args]`. `BUN_BE_BUN=1` is added to that child's environment only, and
+`vendor/bunfig.toml` is empty: as plain Bun, the child would otherwise read `.env` and
+`bunfig.toml` from the repository it runs in. Under
 Node it is unchanged. The bundle is built from `dist/cli/index.js` rather than
 `bin/openspec.js`: its own `process.argv[1] === import.meta.url` check then runs the CLI
 exactly once.
@@ -116,10 +143,19 @@ the adapter reports the vendored `package.json`'s version.
 *Why not in-process:* OpenSpec resolves its own `package.json` and `schemas/` from
 `import.meta.url`. Making that work would mean patching its code in a bundler plugin,
 which is fragile across upgrades. The subprocess also keeps the adapter's timeout and
-kill semantics. The `schemas/` directory isn't needed by the commands the adapter runs
-(spike: all six identical). If a later OpenSpec needs it, the build copies
-`schemas/` to where the bundle's `import.meta.url` resolves it: three levels up from
-`dist/cli/`.
+kill semantics. `getPackageSchemasDir()` resolves `schemas/` three levels up from the
+bundle's own path, so the build places OpenSpec's `schemas/` at `vendor/schemas/`. The
+review confirmed by probing that `validate` and `archive` of a `skip_specs` change then
+match npm. Putting it under `vendor/openspec/schemas` doesn't work.
+
+### 2a. No Bun configuration from the directory
+
+The build passes `--no-compile-autoload-bunfig --no-compile-autoload-dotenv` (and leaves
+`tsconfig` and `package.json` autoload off, as Bun's defaults are), and the OpenSpec
+child gets the flags above. The reviewer's probe showed that both close the hole. An
+end-to-end scenario guards it with a preload that would write a marker file. Whether a
+global `~/.bunfig.toml` is still read is checked while building slice 1, and the result
+is recorded here.
 
 ### 3. One executable, three entry points
 
@@ -141,10 +177,16 @@ It also exposes `entryFiles(entry)`, the files a launcher checks before it runs.
 
 `lib/install.mjs` builds every written command from these: the `sh` and `.cmd`
 launchers, the MCP command, the pull hooks, the tripwire entry, and the routing skill's
-direct command. The tripwire entry from the executable is `'<exe>' 'merge-guard'`. Its
-ownership key is that whole command rather than a script path, and a dead entry is one
-whose executable is gone. Under Node, every written byte is unchanged, so existing
-installs report `unchanged`.
+direct command. Under Node, every written byte is unchanged, so existing installs report
+`unchanged`.
+
+The tripwire entry from the executable is `'<exe>' 'merge-guard' '--root' '<root>'`.
+The guard ignores the root. It is there for ownership: an entry belongs to this workspace
+when it has that shape with this root, whatever the executable, or when it is the Node
+form whose script is this workspace's own core. Several workspaces sharing one stored
+executable therefore each keep their own entry. An upgrade, or a switch from Node to the
+executable, replaces this workspace's old entry instead of leaving it behind. A dead
+entry is one whose executable or script is gone.
 
 ### 4. Pins: the `package.json` dependency, read as a release when it is a tag
 
@@ -157,9 +199,15 @@ The pin stays where npm reads it: `dependencies["context-kit"]` in the workspace
 The release is then `v<semver>` of `<owner>/<repo>`. Any other form (a commit, branch,
 `file:` or registry spec) is `unreleased`.
 
-`init` and `setup` run from the executable write
-`github:<repository from its package.json>#v<VERSION>`. npm installs the same tag, so a
-workspace can have machines on either path.
+`init` and `setup` run from the executable write `<repository>#v<VERSION>`, where
+`repository` is already `github:fayedintoyou/context-kit` in `package.json`. Under Node,
+`coreSpec()` writes the tag instead of the commit when the clean checkout's HEAD carries
+the tag `v<version>`, so workspaces created by `npx …#v0.2.0` pin a release too. npm
+installs the same tag, so a workspace can have machines on either path.
+
+*Dev builds aren't releases:* the build script stamps `<version>-dev.<short sha>`
+unless `--release` is passed, and only the release workflow passes it. A local or PR
+build can never be stored, or pinned, as a real release.
 
 *Why not a second pin in `context-kit.json`:* two pins drift. `context-kit.json` also
 rejects unknown keys today, so a second pin would need a format change. One pin also lets
@@ -167,19 +215,26 @@ a Node machine and an executable machine agree on the core.
 
 *Upgrades stay deliberate:*
 
-- The pin changes only by a committed edit, done by hand or by `npm install
-  context-kit@github:…#v<new>` on a Node machine, which also updates the lockfile.
+- The pin changes only by a committed edit. For a workspace with a `package-lock.json`,
+  that edit is `npm install context-kit@github:…#v<new>` on a Node machine, which also
+  updates the lockfile. A workspace without one can be edited by hand. A pin-rewriting
+  command for executable-only machines is deferred: it can't update a lockfile without
+  npm.
 - Other machines pull, then run `context-kit agents install` (the launcher), which
   follows the new pin. Or they rerun `setup --from`.
 - Nothing updates on its own. Ordinary commands never download.
 
 ### 5. The store and verified downloads
 
-A release is stored at `<data>/context-kit/versions/<version>/context-kit[.exe]`.
-Installing it works like this:
+A release is stored at
+`<data>/context-kit/versions/<owner>/<repo>/<version>/context-kit[.exe]`, with owner and
+repo lowercased, so a fork's `v0.2.0` never shares a slot with upstream's. Installing it
+works like this:
 
-- **When it is the running executable's version:** the running file is hard-linked,
-  falling back to a copy.
+- **When it is the running executable's release (same repository and version):** the
+  running file is copied, using a copy-on-write clone where the file system has one.
+  It is never hard-linked: a later download over the original would then rewrite the
+  stored file.
 - **Otherwise:** the asset `context-kit-<os>-<arch>[.exe]` and `SHA256SUMS` are fetched
   from `https://github.com/<owner>/<repo>/releases/download/v<version>/`. The
   `CONTEXT_KIT_RELEASE_URL` environment variable replaces everything before
@@ -190,7 +245,8 @@ line in `SHA256SUMS`, or the command fails with `CHECKSUM_MISMATCH`. A missing l
 with `CHECKSUM_MISSING`, and an HTTP failure with `DOWNLOAD_FAILED`; these name the URL
 and leave nothing behind. A verified file is made executable and renamed into place.
 
-A stored version is never replaced. The executable can't be swapped while it runs on
+A stored version is never replaced. Two installs racing for one version both succeed:
+the loser finds a stored file and uses it. The executable can't be swapped while it runs on
 Windows, and an immutable store means a registration never changes under a running
 agent. A download is capped at 512 MiB and ten minutes.
 
@@ -204,15 +260,19 @@ recorded in `docs/release.md`.
 
 `agents install` from the executable reads the workspace's pin before writing anything:
 
-- **No pin**, as in a bare hub directory: it runs as is.
 - **An unreleased pin:** it fails with `CORE_UNRELEASED`. The message names the npm path
-  for that pin (`npm ci` then `npm run agents -- install`) or re-pinning to a release.
-- **Its own release:** it runs as is, so entry points name the running file (a loose
-  download of the right version installs from where it is, just as a checkout does under
-  Node).
-- **Another release:** it installs that release into the store, then runs the stored
-  executable with the same arguments and environment and relays its output and exit code.
-  A stored executable that finds its own path is the pinned one never delegates again.
+  for that pin (`npm ci` then `npm run agents -- install`) and how to re-pin to a
+  release.
+- **Otherwise:** the target is the pinned release, or its own release when the workspace
+  pins none (a bare hub directory). It installs the target into the store, by copy or
+  download. Unless the running file is that stored executable, it runs the stored one
+  with the same arguments and relays its stdout, stderr and exit code (a signal becomes
+  exit code 1).
+
+The delegated child gets `CONTEXT_KIT_DELEGATED=1`, and a run that sees it never
+delegates again, whatever its path looks like. This avoids comparing paths across
+`/private/var`, case-insensitive file systems and 8.3 names. So every entry point names
+the store, never a download. That is why `SETUP.md` can say the download may be deleted.
 
 `setup` and `setup --from` always install the pinned release into the store, then run the
 stored executable for `agents install` and `repos setup`. Entry points then name the
@@ -249,29 +309,42 @@ the `windowsOnly` precedent.
 
 The tests that serve a different release copy the test executable under a `v9.9.9` tag
 on a local HTTP server, with a matching or a wrong `SHA256SUMS`. The stored "9.9.9" never
-delegates again because its path is the store's (Decision 6). So no second build is
-needed.
+delegates again because it runs with `CONTEXT_KIT_DELEGATED` (Decision 6). So no second
+build is needed.
+
+Under the executable, `agents install` stores the test executable and points entry
+points at the stored copy. `support/core.mjs` therefore also exports `storedCore(env)`,
+the path tests expect in registrations. Copies use copy-on-write clones where the file
+system has them. Elsewhere, each stored copy (about 100 MB) lives in the test's own
+temporary home and is removed with it.
 
 ### 9. CI and release
 
 - **`checks.yml` `executable` job:** on `ubuntu-latest`, with Node 24 and
-  `oven-sh/setup-bun` pinned to 1.4.5, it runs `npm ci`, builds `linux-x64`, then runs
-  the whole e2e suite and the link check with `CONTEXT_KIT_TEST_BINARY`. It is added to
-  `.context-kit/landing.json` as an expected check.
-- **`release.yml`**, on a `v*` tag push or `workflow_dispatch`:
-  1. `build` (`ubuntu-latest`): checks that the tag equals `v` + `package.json`
-     `version`, builds all five targets with `SHA256SUMS`, and uploads them as an
+  `oven-sh/setup-bun` reading `.bun-version` (1.4.5), it runs `npm ci` and builds the
+  `linux-x64` baseline asset that ships, then runs the whole e2e suite and the link check
+  with `CONTEXT_KIT_TEST_BINARY`. It is added to `.context-kit/landing.json` as an
+  expected check. The build script refuses a `bun --version` other than `.bun-version`.
+  The job costs about eight more minutes per PR.
+- **`release.yml`** runs on a `v*` tag push, on `workflow_dispatch`, and on pull
+  requests that touch it or the build script. GitHub can only dispatch a workflow that
+  already exists on the default branch, so the pull request run is the slice's dry run.
+  1. `build` (`ubuntu-latest`): checks that a tag equals `v` + `package.json` `version`,
+     builds all five targets with `--release` and `SHA256SUMS`, and uploads them as an
      artifact. The x64 targets use Bun's `-baseline` builds, for CPUs without AVX2.
-  2. `test`: runs the e2e suite against the built executable on `ubuntu-latest`
-     (linux-x64), `ubuntu-24.04-arm` (linux-arm64), `macos-latest` (darwin-arm64) and
-     `windows-latest` (windows-x64).
-  3. `publish` (tag pushes only): `gh release create <tag> --verify-tag --prerelease`
-     with the five executables and `SHA256SUMS`.
+  2. `test`, restoring the executable bit after download:
+     - the whole e2e suite against the built executable on `ubuntu-latest`
+       (linux-x64), `ubuntu-24.04-arm` (linux-arm64), `macos-latest` (darwin-arm64) and
+       `macos-15-intel` (darwin-x64)
+     - on `windows-latest`, the `windows` job's suites plus `executable.test.mjs`. The
+       rest of the suite has never run on Windows.
+  3. `publish` (tag pushes only): publishes the tested artifacts, never a rebuild, with
+     `gh release create <tag> --verify-tag --prerelease`, plus build-provenance
+     attestations (`actions/attest-build-provenance`). It runs with `contents: write`,
+     `id-token: write` and `attestations: write`.
 
-  A `workflow_dispatch` run is the dry run, with no publish. Promoting a pre-release to
-  a full release is a manual step in `docs/release.md`.
-- **The darwin-x64 asset** is built but not tested on a runner. It is checked locally
-  under Rosetta, as in the spike, and on the owner's Intel machines if any.
+  Promoting a pre-release to a full release, and turning on GitHub's immutable releases,
+  are owner steps in `docs/release.md`.
 
 ### 10. SETUP.md
 
@@ -285,7 +358,11 @@ commands per OS:
 - run it with `setup --from <url> --agent …`
 
 The downloaded file can be deleted afterwards, because the store holds the pinned
-release. The `npx` commands stay as "With Node.js already installed". The documented
+release. It must not be saved as `~/.local/bin/context-kit`, where the launcher goes.
+Steps 4, 6 and 8 use the launcher (`~/.local/bin/context-kit …`, or `context-kit.cmd`
+on Windows) instead of `npm run`. The messages that name npm (the pull hook's failure
+text, `init`'s `next`, and `LAUNCHER_BROKEN`) name the launcher when the executable
+writes them. The `npx` commands stay as "With Node.js already installed". The documented
 version is explicit (`v0.2.0`) rather than `latest`: download URLs work for a
 pre-release, but `latest` skips pre-releases. Promotion and doc bumps are in
 `docs/release.md`.
@@ -297,9 +374,10 @@ pre-release, but `latest` skips pre-releases. Promotion and doc bumps are in
 - [Bun differs from Node in a code path the suite doesn't cover] → The whole e2e suite
   runs against the executable on every PR (Linux) and on every release (four
   platforms). Node-only skips are listed with reasons.
-- [Raspberry Pi 5 kernels with 16K pages, a known past Bun issue] → The linux-arm64
-  build is tested on GitHub's arm64 runner (4K pages). A manual check on the owner's Pi
-  is a task left for the parent session.
+- [Raspberry Pi 5 kernels with 16K pages, a known past Bun issue, or a 32-bit OS] → The
+  linux-arm64 build is tested on GitHub's arm64 runner (4K pages). The parent session
+  should run a dev build's `version` and `specs list` on the Pi (with `uname -m` and
+  `getconf PAGESIZE`) before the tag. That is task 3.0.
 - [`BUN_BE_BUN=1` leaking to other children] → It is set only in the OpenSpec child's
   environment, never in `process.env`.
 - [The core directories and stored versions accumulate] → Each core directory is about

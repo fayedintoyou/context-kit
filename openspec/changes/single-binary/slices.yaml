@@ -6,8 +6,10 @@ slices:
       - core-executable / Self-contained executable
       - core-executable / Embedded core files
       - core-executable / OpenSpec in the executable
+      - core-executable / No Bun configuration from the directory
       - agent-installation / Installed from the executable
-    paths: ["lib/runtime.mjs", "lib/hubs.mjs", "lib/workspace.mjs", "lib/specs/openspec.mjs", "lib/install.mjs", "bin/executable.mjs", "bin/merge-guard.mjs", "scripts/build-binary.mjs", ".gitignore", "test/e2e/**", ".github/workflows/checks.yml", ".context-kit/landing.json", "docs/testing.md", "openspec/changes/single-binary/**"]
+    # Toolkit detection touches the write guards in repos and mounts.
+    paths: ["lib/runtime.mjs", "lib/hubs.mjs", "lib/addons.mjs", "lib/workspace.mjs", "lib/repos.mjs", "lib/mounts.mjs", "lib/specs/openspec.mjs", "lib/install.mjs", "bin/executable.mjs", "bin/merge-guard.mjs", "scripts/build-binary.mjs", ".bun-version", ".gitignore", "test/e2e/**", ".github/workflows/checks.yml", ".context-kit/landing.json", "docs/testing.md", "openspec/changes/single-binary/**"]
   - id: pinned-release
     title: Release pins, the verified executable store, setup without npm, the release workflow and SETUP.md
     implements:
@@ -15,6 +17,6 @@ slices:
       - core-executable / Release pins
       - core-executable / Executable store
       - core-executable / Installs follow the pin
-      - agent-installation / Setup from the executable
+      - agent-installation / One-command setup
     depends_on: [executable]
-    paths: ["lib/core.mjs", "lib/runtime.mjs", "lib/workspace.mjs", "lib/install.mjs", "lib/operations.mjs", "lib/help.mjs", "bin/hub.mjs", "scripts/build-binary.mjs", "test/e2e/**", ".github/workflows/release.yml", "docs/release.md", "docs/next.md", "docs/testing.md", "package.json", "package-lock.json", "SETUP.md", "README.md", "skills/context-kit/**", "openspec/changes/single-binary/**"]
+    paths: ["lib/core.mjs", "lib/runtime.mjs", "lib/workspace.mjs", "lib/install.mjs", "lib/operations.mjs", "lib/help.mjs", "lib/arguments.mjs", "bin/hub.mjs", "bin/executable.mjs", "scripts/build-binary.mjs", "test/e2e/**", ".github/workflows/release.yml", ".github/workflows/checks.yml", "docs/release.md", "docs/next.md", "docs/testing.md", "package.json", "package-lock.json", "SETUP.md", "README.md", "skills/context-kit/**", "openspec/changes/single-binary/**"]
