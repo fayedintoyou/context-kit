@@ -1119,7 +1119,7 @@ test('on Windows, context-kit.cmd beside the launcher runs the workspace through
   assert.ok(status[1].reason.includes(`${dirname(batch)} is not on PATH; in PowerShell run [Environment]::SetEnvironmentVariable('Path', '${dirname(batch)};'`), status[1].reason);
   for (const skills of [join(base, 'claude/skills'), join(env.HOME, '.agents/skills')]) {
     const body = await routingBody(join(skills, 'my-repos'));
-    assert.ok(body.includes(`\`& '${batch}' repos open <repo>\``), body);
+    assert.ok(body.includes(`\`& '${batch}' repos open <repo>\`, and put \`& '${batch}'\`\nin place of the launcher in the other commands here.`), body);
   }
   const removed = await agents('uninstall');
   assert.deepEqual(removed.json.results.filter(item => item.kind === 'launcher').map(item => [item.name, item.action]), [['context-kit', 'removed'], ['context-kit.cmd', 'removed']]);
