@@ -52,7 +52,7 @@ When a harness that registers through its CLI (Claude Code, Codex, Gemini CLI) h
 - **THEN** Codex's registration is reported skipped, and Copilot CLI's and Cursor's are installed in their config files
 
 ### Requirement: One-command setup
-`setup <dir>` SHALL create a workspace pinned to a core commit, install its dependencies and its agents. `setup --from <git-source> [<dir>]` SHALL instead clone that workspace (default `~/<repository name>`), install its pinned core, run `agents install` with the given options, then `repos setup`. A clone of that source as target SHALL be reused as a repair; any other non-empty target SHALL fail `TARGET_EXISTS` before writing. Output SHALL omit source credentials.
+`setup <dir>` SHALL create a workspace pinned to a core version and install that core (by npm, or from the executable into its store) and its agents. `setup --from <git-source> [<dir>]` SHALL instead clone it (default `~/<repository name>`), install its pinned core, run `agents install` with the given options, then `repos setup`. A clone of that source as target SHALL be reused as a repair; another non-empty target SHALL fail `TARGET_EXISTS` before writing. Output SHALL omit credentials.
 
 #### Scenario: Set up a workspace
 - **WHEN** a caller runs setup for a new directory with a local core source and selected addons
@@ -69,6 +69,18 @@ When a harness that registers through its CLI (Claude Code, Codex, Gemini CLI) h
 #### Scenario: Occupied target
 - **WHEN** a caller runs `setup --from` a source into a non-empty directory that is not a clone of it, with credentials in the source URL
 - **THEN** the command fails with `TARGET_EXISTS` naming the directory, the directory is unchanged, and neither output stream contains the credentials
+
+#### Scenario: Create with the executable
+- **WHEN** the executable runs `setup <dir>` with no `npm` or `node` on `PATH`
+- **THEN** the workspace pins the executable's release, the store holds it, the launcher and MCP registrations run the stored executable, and the result's `core` names it
+
+#### Scenario: Join with the executable
+- **WHEN** the executable runs `setup --from` for a workspace repository pinned to its own release, with no `npm` or `node` on `PATH` and no release server
+- **THEN** the clone's agents are installed by the stored executable, `repos setup` ran, and the result's `core` names the stored executable
+
+#### Scenario: Join a workspace pinned to a commit
+- **WHEN** the executable runs `setup --from` for a workspace repository whose pin names a commit
+- **THEN** it fails with `CORE_UNRELEASED` naming the npm path and how to re-pin, the clone is kept, and no agent install ran
 
 ### Requirement: Generated skills
 `agents install` SHALL install the workspace's generated skills (the `my-repos` routing skill) alongside addon skills, always as copies even with `--link`, record them like other skills, and remove an unchanged installed generated skill when the workspace no longer generates it.
@@ -115,7 +127,7 @@ When the workspace is a git checkout, `agents install` SHALL install `post-merge
 - **THEN** the installed skill's metadata gives the new local path without running `agents install`
 
 ### Requirement: The merge tripwire
-`agents install` SHALL add the merge tripwire to Claude Code in the install's scope: user settings for user scope, the project's `.claude/settings.local.json` for project scope. It SHALL keep other settings and hooks, refuse malformed settings without writing, leave an edited entry unless forced, report it in `agents status`, remove only its own entry on uninstall, and report Codex unsupported.
+`agents install` SHALL add the merge tripwire to Claude Code in the install's scope: user settings for user scope, the project's `.claude/settings.local.json` for project scope. It SHALL keep other settings and hooks, refuse malformed settings without writing, leave an edited entry unless forced, replace an entry it wrote whose command has since changed, report it in `agents status`, remove only its own entry on uninstall, and report Codex unsupported.
 
 #### Scenario: Scoped to the project
 - **WHEN** agents are installed with `--scope project`
@@ -136,6 +148,10 @@ When the workspace is a git checkout, `agents install` SHALL install `post-merge
 #### Scenario: Codex
 - **WHEN** agents are installed for Codex
 - **THEN** the tripwire is reported unsupported
+
+#### Scenario: A new command replaces the old entry
+- **WHEN** the settings hold exactly the entry an earlier install wrote and recorded, and the core now writes a different command for it, as after a switch from Node to the executable, and agents are installed again
+- **THEN** install reports the tripwire `updated`, the settings hold the new entry in its place, and status reports it installed
 
 ### Requirement: Shared skills location
 At user scope, `agents install` SHALL install skills once into `~/.agents/skills` for every selected harness that reads it, with only Agent Skills standard keys, and into Claude Code's skill directory only when Claude Code is selected, using the fewest directories that cover the selection. A shared copy SHALL be removed only when no harness still installed needs it.
@@ -350,3 +366,37 @@ On Windows, the installer SHALL find npm and each harness CLI on `PATH` through 
 #### Scenario: No HOME
 - **WHEN** a caller on Windows installs with `HOME` unset and `USERPROFILE` set to a temporary directory
 - **THEN** the skills and launchers are under that directory, and status reports them installed
+
+### Requirement: Reused clone brought up to date
+When `setup --from` reuses a clone, it SHALL first fetch `origin`. A clean checkout whose branch tracks `origin` and is only behind SHALL be fast-forwarded. Any other checkout, or a failed fetch, SHALL be left as it is and setup continues from it. The result SHALL say which, why and the remedy. A `CORE_UNRELEASED` whose tracked branch pins a release SHALL say to update the clone. Output SHALL omit credentials.
+
+#### Scenario: Clone brought up to date
+- **WHEN** a caller runs `setup --from` a source into a clean clone of it, on its tracking branch, after the source gained a commit registering another repository
+- **THEN** the clone is fast-forwarded to the source, the result's `update` reports `updated` with both commits, and the routing skill names the new repository
+
+#### Scenario: Local work kept
+- **WHEN** a caller runs `setup --from` a source that gained a commit into a clone of it with an uncommitted change to a tracked file, then with a commit of its own, then on a branch with no upstream, then with an untracked file where the new commit adds one
+- **THEN** each time the clone's HEAD and files are unchanged, `update` reports `kept` with `dirty`, `diverged`, `no-upstream` and `merge-failed` in turn, and the install still ran
+
+#### Scenario: Stale pin behind a released source
+- **WHEN** the executable runs `setup --from` into a clone that pins a commit and has an uncommitted change, while its source now pins the executable's release, and again once the change is undone
+- **THEN** the first run fails `CORE_UNRELEASED` saying to update the clone, without re-pinning, and leaves the clone unchanged; the second fast-forwards it and installs with the stored executable
+
+#### Scenario: Unreachable source
+- **WHEN** a caller runs `setup --from` a URL with credentials into a clone whose `origin` is that URL, and the URL can't be reached
+- **THEN** setup succeeds from the local state, `update` reports `kept` with `fetch-failed`, and neither output stream contains the credentials
+
+### Requirement: Installed from the executable
+When the executable runs `agents install`, the launcher, MCP registrations, pull hooks and merge tripwire SHALL run it by absolute path (`mcp` first for the server; `merge-guard --root <workspace>` for the tripwire, which each workspace owns by its root), and the launcher SHALL fail with `LAUNCHER_BROKEN` once the executable is gone.
+
+#### Scenario: Entry points name the executable
+- **WHEN** the executable installs a workspace checkout for Claude Code and Codex
+- **THEN** each MCP registration runs `<executable> mcp --root <workspace>`, the tripwire runs `<executable> merge-guard --root <workspace>`, the pull hooks run `<executable> --root <workspace> repos sync`, and the launcher lists the workspace's repositories from another directory
+
+#### Scenario: Tripwire per workspace
+- **WHEN** two workspaces are installed for Claude Code at user scope by the same executable, and the first is uninstalled
+- **THEN** the settings hold both tripwire entries after the installs, and the second workspace's entry is still there and reported installed after the uninstall
+
+#### Scenario: Executable gone
+- **WHEN** the executable that the installed entry points name is deleted
+- **THEN** the launcher fails with `LAUNCHER_BROKEN` naming that path, and `agents status` reports the MCP registrations `broken`

@@ -117,7 +117,7 @@ After a merge the command SHALL confirm it, delete the head branch only when it 
 - **THEN** the first is reported merged, and the others `MERGE_UNKNOWN` with what was seen, with no second merge call
 
 ### Requirement: A tripwire on raw merges
-For Claude Code, installing agents SHALL add a PreToolUse hook that denies a shell command with a raw `gh pr merge`, or a `gh api` PUT to a pull request's merge endpoint, in any segment, flag order or ordinary quoting, as the token and segment contract defines (not inside `sh -c` or `eval` strings), pointing to `context-kit pr land`. Other commands SHALL run untouched.
+For Claude Code, installing agents SHALL add a PreToolUse hook that denies a shell command with a raw `gh pr merge`, or a `gh api` PUT to a pull request's merge endpoint, in any segment, flag order or ordinary quoting, as the token and segment contract defines (not inside `sh -c` or `eval` strings), pointing to `context-kit pr land`. Other commands SHALL run untouched. A payload starting with a UTF-8 byte-order mark SHALL be read without it.
 
 #### Scenario: A raw merge is caught
 - **WHEN** an agent in Claude Code runs `gh pr merge 5`, `gh api -X PUT repos/o/r/pulls/5/merge`, or `GH_DEBUG=1 gh api --method=put "/repos/o/r/pulls/5/merge"` chained after `context-kit pr land`
@@ -126,6 +126,10 @@ For Claude Code, installing agents SHALL add a PreToolUse hook that denies a she
 #### Scenario: Other commands run
 - **WHEN** an agent runs `gh pr view 5`, `gh api repos/o/r/pulls/5`, a GET of the merge endpoint, or `echo "gh pr merge"`
 - **THEN** the hook produces no decision and the command runs
+
+#### Scenario: Payload with a byte-order mark
+- **WHEN** the hook's payload for a raw merge starts with a UTF-8 byte-order mark, as Windows PowerShell 5.1 pipes it
+- **THEN** it is denied as it is without the mark
 
 ### Requirement: Wait for GitHub to index workflow runs
 A check run with an expected Actions check's name and app whose check suite no workflow run on the head yet claims SHALL be untraced, not missing, and SHALL never pass. Without `--wait` it SHALL refuse `CHECKS_UNTRACEABLE`; with `--wait` it SHALL be polled like a pending check until traced or timed out.
