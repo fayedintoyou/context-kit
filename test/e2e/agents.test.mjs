@@ -64,7 +64,8 @@ const anHourLater = { CONTEXT_KIT_KEEP_PREVIOUS_MS: '0' };
 async function fixture(t, { agents = ['claude', 'codex'], addons } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-agents-')));
   // Fetched mounts are read-only on disk.
-  t.after(async () => { await writable(base).catch(() => {}); await rm(base, { recursive: true, force: true }); });
+  // Windows can hold a stored executable that just ran (Defender) for a moment.
+  t.after(async () => { await writable(base).catch(() => {}); await rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); });
   const bin = join(base, 'bin');
   await mkdir(bin);
   await nodeInto(bin);

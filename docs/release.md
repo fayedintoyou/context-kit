@@ -16,8 +16,10 @@ need glibc: Alpine/musl isn't supported. They come with `SHA256SUMS`. A release 
 
 ## Cutting a release
 
-1. **Bump the version.** On a branch, set `version` in `package.json` to the new version.
-   Bump the version `SETUP.md` downloads in the same pull request. Land it with `pr land`.
+1. **Bump the version.** On a branch, set `version` in `package.json` (and
+   `package-lock.json`) to the new version. In the same pull request, bump the
+   `v<version>` that `SETUP.md`, `README.md` and the `getting-started` help reference
+   name. Land it with `pr land`.
 2. **Dry run.** Run the `release` workflow on main with `workflow_dispatch` (Actions →
    release → Run workflow). It builds every target and runs the end-to-end suite against
    the executables:
@@ -88,7 +90,7 @@ that runtime's `agents uninstall` before switching.
 `setup` and `agents install` from the executable download a release from
 `https://github.com/<owner>/<repo>/releases/download/v<version>/`, the repository the pin
 names. They check the platform's asset against the release's `SHA256SUMS` over HTTPS, and
-store it under `<data>/context-kit/versions/<owner>/<repo>/<version>/`. `<data>` is
+store it under `<data>/versions/<owner>/<repo>/<version>/`. `<data>` is
 `$XDG_DATA_HOME/context-kit`, `%LOCALAPPDATA%\context-kit` on Windows, or
 `~/.local/share/context-kit`. A stored version is never replaced.
 `CONTEXT_KIT_RELEASE_URL` points downloads at a mirror (tests use a local server).

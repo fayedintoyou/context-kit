@@ -49,10 +49,12 @@ Context Kit is a core plus optional addons, installed into your agents from your
 own workspace (an instance of this core, usually a private repository). It ships as
 one executable per platform (macOS, Linux and Windows; see [Releases](docs/release.md)),
 so a machine needs no Node.js: download `context-kit-<os>-<arch>` from a release, check
-it against `SHA256SUMS`, and run it:
+it against `SHA256SUMS`, and run it ([SETUP.md](SETUP.md) has the commands for each
+system):
 
 ```sh
-./context-kit setup ~/context --addons reflect,review --agent claude,codex
+chmod +x context-kit-<os>-<arch>
+./context-kit-<os>-<arch> setup ~/context --addons reflect,review --agent claude,codex
 ```
 
 With Node.js 22 or newer, `npx` does the same:

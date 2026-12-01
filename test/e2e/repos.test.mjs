@@ -21,7 +21,7 @@ const gitEnv = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NA
 async function fixture(t, ...initArgs) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-repos-')));
   // Fetched mounts are read-only on disk.
-  t.after(async () => { await writable(base).catch(() => {}); await rm(base, { recursive: true, force: true }); });
+  t.after(async () => { await writable(base).catch(() => {}); await rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); });
   const env = { ...process.env, ...gitEnv, HOME: join(base, 'home'), XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config') };
   delete env.CONTEXT_KIT_ROOT;
   delete env.XDG_BIN_HOME;

@@ -90,54 +90,51 @@ working around it.
 
 ## 3. Download Context Kit and run it
 
-Download this machine's executable and the release's checksums into a new temporary
-directory, check the executable, then run it. Never skip or work around a checksum
-that doesn't match: stop and tell the person.
+One command per shell: it downloads this machine's executable and the release's
+checksums into a new temporary directory, checks the executable against its line in
+`SHA256SUMS`, and only then runs it. Run it as one command, since many agents don't
+keep shell variables between commands. If the checksum doesn't match, the command
+stops before running anything: tell the person, and never work around it.
 
-macOS and Linux (and Git Bash on Windows):
+macOS and Linux (and Git Bash on Windows). This joins the existing workspace, into
+`~/<repository name>` (add a directory after the URL to put it elsewhere):
 
 ```sh
-cd "$(mktemp -d)"
-case "$(uname -s)-$(uname -m)" in
+cd "$(mktemp -d)" && case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) a=context-kit-darwin-arm64 ;;
   Darwin-x86_64) a=context-kit-darwin-x64 ;;
   Linux-aarch64|Linux-arm64) a=context-kit-linux-arm64 ;;
   Linux-x86_64) a=context-kit-linux-x64 ;;
-  MINGW*|MSYS*) a=context-kit-windows-x64.exe ;;
-esac
-u=https://github.com/fayedintoyou/context-kit/releases/download/v0.2.0
-curl -fsSLO "$u/$a" && curl -fsSLO "$u/SHA256SUMS"
-if command -v sha256sum >/dev/null; then sha256sum -c --ignore-missing SHA256SUMS; else shasum -a 256 -c --ignore-missing SHA256SUMS; fi
-chmod +x "$a"
-```
-
-It prints `<name>: OK`. Then join the existing workspace, into `~/<repository name>`
-(add a directory after the URL to put it elsewhere):
-
-```sh
-./"$a" setup --from <workspace-git-url> --agent claude,codex
+  MINGW*-x86_64|MSYS*-x86_64) a=context-kit-windows-x64.exe ;;
+  *) echo "No Context Kit executable for $(uname -s) $(uname -m)" >&2; false ;;
+esac && u=https://github.com/fayedintoyou/context-kit/releases/download/v0.2.0 &&
+curl -fsSLO "$u/$a" && curl -fsSLO "$u/SHA256SUMS" &&
+want=$(grep " $a\$" SHA256SUMS | cut -d' ' -f1) && [ -n "$want" ] &&
+have=$( (sha256sum "$a" 2>/dev/null || shasum -a 256 "$a") | cut -d' ' -f1) &&
+{ [ "$want" = "$have" ] || { echo "checksum mismatch for $a" >&2; false; }; } &&
+chmod +x "$a" && ./"$a" setup --from <workspace-git-url> --agent claude,codex
 ```
 
 In PowerShell:
 
 ```powershell
+$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
 $d = Join-Path $env:TEMP "context-kit-$(Get-Random)"; New-Item -ItemType Directory $d | Out-Null; Set-Location $d
-$u = 'https://github.com/fayedintoyou/context-kit/releases/download/v0.2.0'
-Invoke-WebRequest "$u/context-kit-windows-x64.exe" -OutFile context-kit-windows-x64.exe
-Invoke-WebRequest "$u/SHA256SUMS" -OutFile SHA256SUMS
-$want = ((Get-Content SHA256SUMS | Select-String 'context-kit-windows-x64.exe$').Line -split '\s+')[0]
-$have = (Get-FileHash context-kit-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
-if ($want -ne $have) { throw "checksum mismatch: $have" } else { 'OK' }
-.\context-kit-windows-x64.exe setup --from <workspace-git-url> --agent 'claude,codex'
+$a = 'context-kit-windows-x64.exe'; $u = 'https://github.com/fayedintoyou/context-kit/releases/download/v0.2.0'
+Invoke-WebRequest -UseBasicParsing "$u/$a" -OutFile $a; Invoke-WebRequest -UseBasicParsing "$u/SHA256SUMS" -OutFile SHA256SUMS
+$want = ((Get-Content SHA256SUMS | Where-Object { $_ -match " $([regex]::Escape($a))$" }) -split '\s+')[0]
+$have = (Get-FileHash $a -Algorithm SHA256).Hash.ToLower()
+if (-not $want -or $want -ne $have) { throw "checksum mismatch for $a" }
+& ".\$a" setup --from <workspace-git-url> --agent 'claude,codex'
 ```
 
-With no workspace yet, create one instead (`./"$a" setup ~/context --agent claude,codex`;
-in PowerShell, which doesn't expand `~` for other programs,
-`.\context-kit-windows-x64.exe setup "$HOME\context" --agent 'claude,codex'`).
+With no workspace yet, run the same command with its last part changed to create one:
+`./"$a" setup ~/context --agent claude,codex`, or in PowerShell, which doesn't expand
+`~` for other programs, `& ".\$a" setup "$HOME\context" --agent 'claude,codex'`.
 
 PowerShell reads an unquoted `claude,codex` as two arguments, so keep the quotes
 there. Name the agents the person uses in `--agent`: `claude`, `codex`, `gemini`,
-`copilot`, `cursor` or `all`. Running the same `setup --from` again is safe: it
+`copilot`, `cursor` or `all`. Running the same command again is safe: `setup --from`
 reuses the clone and repairs the install.
 
 Setup copies the executable into the person's data directory (the store), and everything it installs runs that

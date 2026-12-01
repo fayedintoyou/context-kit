@@ -26,8 +26,13 @@ Workspace addons carry skills only, never code.
 ## Joining a workspace
 
 ```sh
-context-kit setup --from <git-source> [<directory>] [--clone a,b] [agents install options]
+./context-kit-<os>-<arch> setup --from <git-source> [<directory>] [--clone a,b] [agents install options]
+npx -y github:fayedintoyou/context-kit#v<version> setup --from <git-source> …   # with Node.js
 ```
+
+Run it from the downloaded executable (`SETUP.md` gives the download for each system) or
+npx, not through the `context-kit` launcher, which runs every command against its
+workspace.
 
 `setup --from` puts an existing workspace on this machine. It clones the source
 (by default into `~/<repository name>`) and installs the core the workspace pins, never
@@ -303,7 +308,9 @@ releases with `SHA256SUMS`), so a machine needs no Node.js:
 
   A stored version is never replaced. The launcher, MCP registrations, pull hooks and
   tripwire name the stored executable, so the downloaded file can be deleted. Don't save
-  it as `~/.local/bin/context-kit`, which is the launcher's place.
+  it as `~/.local/bin/context-kit`, which is the launcher's place: a later `agents
+  install` reports it as a conflict, and replaces it with the launcher only with
+  `--force`.
 - **Upgrades.** Change the pin on a machine with Node (`npm install
   context-kit@github:fayedintoyou/context-kit#v<new>`), commit and push. On every other
   machine, pull, then run `context-kit agents install`: the launcher installs the new

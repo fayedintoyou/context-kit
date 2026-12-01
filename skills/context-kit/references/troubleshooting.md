@@ -23,7 +23,7 @@
 | `CORE_UNRELEASED` | The executable runs only a released core, and the workspace pins a commit or another npm spec. Use npm there, or re-pin it to `github:fayedintoyou/context-kit#v<version>` on a machine with Node |
 | `DOWNLOAD_FAILED`, `CHECKSUM_MISSING`, `CHECKSUM_MISMATCH` | The executable could not download the pinned release, or the asset doesn't match the release's `SHA256SUMS`; nothing was installed. Check the network and the pin's version; never bypass a mismatch |
 | `CORE_FILES_UNWRITABLE` | The executable can't write its own files under its data directory; make it writable, or set `XDG_DATA_HOME` to a writable directory |
-| `LAUNCHER_IS_CORE` | The executable is saved where the launcher goes (`~/.local/bin/context-kit`); keep downloads elsewhere and run `agents install` from there |
+| `LAUNCHER_IS_CORE` | An executable at the launcher's path (`~/.local/bin/context-kit`) ran an install that couldn't run from the store; keep downloads elsewhere and run `agents install` from there |
 | `CORE_INSTALL_FAILED`, `SETUP_STEP_FAILED` | `setup --from` could not install the workspace's pinned core, or one of its steps failed without a code of its own; run that step in the directory it names |
 | `TOO_LARGE` | A file or result exceeds its limit; split it |
 | `WRONG_SPEC_ROOT`, `ADAPTER_FAILED`, `ADAPTER_FORMAT` | OpenSpec resolved another root or failed; check the repository and stores |

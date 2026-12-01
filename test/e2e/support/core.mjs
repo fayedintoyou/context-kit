@@ -4,7 +4,7 @@
 // `exec(kitHub.file, [...kitHub.args, '--root', root, 'list'])`.
 import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,7 +20,8 @@ export const kitMcp = entry('mcp');
 export const kitGuard = entry('merge-guard');
 
 // The executable's version, as it reports it.
-export const VERSION = BINARY ? JSON.parse(execFileSync(BINARY, ['version'], { encoding: 'utf8' })).version : null;
+export const VERSION = BINARY ? JSON.parse(execFileSync(BINARY, ['version'], { encoding: 'utf8',
+  env: { ...process.env, XDG_DATA_HOME: join(tmpdir(), 'context-kit-test-version') } })).version : null;
 // Where the executable stores its own release for a machine with this environment.
 export const storedCore = env => join(
   env.XDG_DATA_HOME && isAbsolute(env.XDG_DATA_HOME) ? join(env.XDG_DATA_HOME, 'context-kit')

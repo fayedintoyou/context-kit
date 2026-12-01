@@ -36,7 +36,8 @@ fs.writeFileSync(file, JSON.stringify(servers));
 // An isolated machine whose PATH holds git and the chosen fake agent CLIs, and no node.
 async function machine(t, { agents = [], binary = BINARY } = {}) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-executable-')));
-  t.after(() => rm(base, { recursive: true, force: true }));
+  // Windows can hold a stored executable that just ran (Defender) for a moment.
+  t.after(() => rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
   const bin = join(base, 'bin');
   await mkdir(bin);
   if (!WINDOWS) {
@@ -262,6 +263,8 @@ test('once the executable is gone the launcher fails LAUNCHER_BROKEN and the reg
 test('the launcher replaces a download saved in its place only with --force, and runs the stored executable', executableOnly, async t => {
   const m = await machine(t);
   await mkdir(m.env.XDG_BIN_HOME, { recursive: true });
+  // On Windows the launchers are context-kit and context-kit.cmd; an .exe can't take either name.
+  if (WINDOWS) return t.skip('Windows can\'t start an executable saved without .exe as the launcher\'s name');
   const saved = join(m.env.XDG_BIN_HOME, 'context-kit');
   await copyFile(BINARY, saved);
   const workspace = join(m.base, 'workspace');
@@ -433,7 +436,7 @@ test('setup --from with the executable installs the clone by the stored executab
   assert.equal(joined.json.clone, 'cloned');
   assert.equal(joined.json.core, storedCore(m.env));
   assert.ok(joined.json.agents.results.some(item => item.kind === 'skill' && item.action === 'installed'));
-  assert.ok(joined.json.repos, 'repos setup ran');
+  assert.ok(Array.isArray(joined.json.repos.recorded) && Array.isArray(joined.json.repos.missing), JSON.stringify(joined.json.repos));
   const add = (await m.calls()).find(call => call.args.includes('add'));
   assert.deepEqual(add.args.slice(add.args.indexOf('--') + 1, add.args.indexOf('--') + 4), [storedCore(m.env), 'mcp', '--root']);
 });
