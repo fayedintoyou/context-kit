@@ -60,11 +60,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest, asset: context-kit-linux-x64 }
-          - { runner: ubuntu-24.04-arm, asset: context-kit-linux-arm64 }
-          - { runner: macos-latest, asset: context-kit-darwin-arm64 }
           - { runner: macos-15-intel, asset: context-kit-darwin-x64 }
-          - { runner: windows-latest, asset: context-kit-windows-x64.exe, windows: true }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -86,6 +82,14 @@ jobs:
       # Artifacts lose the executable bit.
       - if: ${{ !matrix.windows }}
         run: chmod +x dist/context-kit-*
+      - if: contains(matrix.runner, 'intel')
+        name: diagnose mounts under the x64 Bun runtime (temporary)
+        run: |
+          git --version; sw_vers; uname -a
+          sed -i '' 's/could not prepare its content from ${mount.source}`/could not prepare its content from ${mount.source}: ${error.code} ${error.message} ${error.stack}`/' lib/mounts.mjs
+          printf '#!/bin/sh\nBUN_BE_BUN=1 exec "%s" "%s/bin/executable.mjs" "$@"\n' "$PWD/dist/${{ matrix.asset }}" "$PWD" > /tmp/ck-bun && chmod +x /tmp/ck-bun
+          CONTEXT_KIT_TEST_BINARY=/tmp/ck-bun node --test --test-name-pattern="mounts add pins a hub" test/e2e/mounts.test.mjs 2>&1 | grep -v "^ *at " | head -80 || true
+          git checkout lib/mounts.mjs
       - if: ${{ !matrix.windows }}
         run: npm test
         env:
