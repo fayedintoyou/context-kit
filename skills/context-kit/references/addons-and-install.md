@@ -23,6 +23,26 @@ Without `--addons`, a new workspace gets every kit addon except opt-in ones
 `addons/<name>/skills/my-skill/SKILL.md` in the workspace, then enable it.
 Workspace addons carry skills only, never code.
 
+## Joining a workspace
+
+```sh
+npx -y github:fayedintoyou/context-kit setup --from <git-source> [<directory>] [--clone a,b] [agents install options]
+```
+
+`setup --from` puts an existing workspace on this machine. It clones the source
+(by default into `~/<repository name>`), installs the core the workspace pins (`npm
+ci` when its lockfile is committed, else `npm install`; never the version running
+`setup`), runs that core's `agents install` with the options given, then `repos
+setup` with its defaults, cloning only what `--clone` names. The JSON result has
+`root`, `source`, `clone` (`cloned` or `reused`), `core` (the npm command), and the
+`agents` and `repos` results; check them for `failed`, `conflict`, `refused`,
+`edited`, `kept` or `skipped` items. A directory that already holds a clone of the same source (its `origin`
+matches by host/owner/name, as `repos` compares remotes) is reused, so running it
+again repairs the install. A directory holding anything else fails with
+`TARGET_EXISTS` before anything is written. The source is shown only redacted, so a
+token in its URL never reaches the output. Signing in to a private source is yours
+to do first (`gh auth login`, `gh auth setup-git`); check it with `git ls-remote`.
+
 ## Installing into agents
 
 ```sh

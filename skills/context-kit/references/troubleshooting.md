@@ -18,6 +18,9 @@
 | `UNAUTHORIZED`, `FORBIDDEN_HOST`, `FORBIDDEN_ORIGIN` | HTTP 401/403 from `mcp --http`: send `Authorization: Bearer <token>`, and use a `Host` the server listens on or was given with `--public-host`, and no `Origin` unless given with `--allow-origin` |
 | `SESSION_NOT_FOUND`, `SESSION_LIMIT` | HTTP 404 for an ended or expired session (initialize again); 503 when `--max-sessions` are live |
 | `WORKSPACE_EXISTS` | `init`/`setup` only create new directories |
+| `TARGET_EXISTS` | `setup --from` clones only into a new or empty directory, or reuses a clone of the same source; pass another directory |
+| `NOT_A_WORKSPACE` | `setup --from` cloned or found no `package.json` and `context-kit.json`: the source is not a Context Kit workspace |
+| `CORE_INSTALL_FAILED`, `SETUP_STEP_FAILED` | `setup --from` could not install the workspace's pinned core, or one of its steps failed without a code of its own; run that step in the directory it names |
 | `TOO_LARGE` | A file or result exceeds its limit; split it |
 | `WRONG_SPEC_ROOT`, `ADAPTER_FAILED`, `ADAPTER_FORMAT` | OpenSpec resolved another root or failed; check the repository and stores |
 | `SNAPSHOT_CHANGED` | Files changed during an audit, or a map file while `maps render --write` or `maps pin` ran; rerun on a stable tree |
@@ -30,7 +33,7 @@
 | `UNKNOWN_REPOSITORY`, `AMBIGUOUS_REPOSITORY` | No repository, or more than one, has that name; use `repos` and the id |
 | `NOT_A_CHECKOUT`, `REMOTE_MISMATCH` | `repos locate` needs the top of a git checkout whose remote is the upstream. From `repos open` or `repos pack`, git could not read the recorded checkout's index (corrupt or unreadable); the message never quotes git's output, so run `git status` there yourself and repair it |
 | `REPOSITORY_EXISTS`, `CONCEPT_EXISTS` | `repos add` found the upstream, an alias or the concept already in use |
-| `DESTINATION_EXISTS`, `CLONE_FAILED` | `repos clone` needs a new path and a reachable upstream |
+| `DESTINATION_EXISTS`, `CLONE_FAILED` | `repos clone` needs a new path and a reachable upstream; `setup --from` (`CLONE_FAILED`) a source this machine can read (`git ls-remote <source>`) |
 | `MOUNT_EXISTS` | A mount or workspace hub already has that name; pick another mount name |
 | `MOUNT_BUSY` | Another command is changing that mount or `context-kit.json`, or took over its lock (nothing was changed), or a read met a mount mid-switch; run it again, or remove its `.state/mounts/.lock-*` file if no such command is running |
 | `UNKNOWN_MOUNT` | No mount has that name; run `mounts` |

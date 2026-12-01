@@ -12,6 +12,7 @@ repos` works anywhere (see `repositories`).
 | `help [topic]` | `help` | Lists help topics, or shows one |
 | `init <dir>` | | Creates a workspace (`--kit`, `--addons`) |
 | `setup <dir>` | | Creates, installs and installs into agents |
+| `setup --from <source> [<dir>]` | | Joins an existing workspace: clones it, installs its pinned core, `agents install`, then `repos setup` (`--clone`); again repairs it |
 | `agents install` / `agents status` / `agents uninstall` | | Manages agent installs and the `context-kit` launcher |
 | `addons` | `list_addons` | Available and enabled addons |
 | `list` | `list_hubs` | Hubs |

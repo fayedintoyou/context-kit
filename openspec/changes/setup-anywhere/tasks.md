@@ -11,23 +11,23 @@
 - [x] 2.2 Give `home()` an `os.homedir()` fallback. Verify with `test/e2e/agents.test.mjs` linked to `agent-installation / No HOME`, on the Windows job.
 - [x] 2.3 On Windows, write, record, report, conflict-check, repair and uninstall `context-kit.cmd` (CRLF, with `REM`-prefixed marker and root lines; `launcherRoot()` strips `REM ` and `\r`) beside the `sh` launcher. Check it on PATH with a PowerShell remedy, and add the `& '…context-kit.cmd'` form to the routing skill. Verify with `test/e2e/agents.test.mjs` linked to `agent-installation / Run from anywhere on Windows`, on the Windows job. `Run from anywhere`, `Foreign launcher` and `Move and repair` must also pass there.
 - [x] 2.4 Confirm the install → status → reinstall cycle reports `installed` (not `stale`/`changed`) when the test workspace is a git checkout with `core.autocrlf=true`. Verify with the Windows job's `Disable an addon and reinstall` and `A pull rebuilds the skill` runs. If either fails, normalize line endings in content comparison.
-- [ ] 2.5 Make the Windows job a required check in `.context-kit/landing.json`, the repository's gate: it has no branch protection or rulesets, and adding them would also block the openspec workflow's archive push to main. `pr land` reads the gate from the default branch, so verify that it lists the Windows job among required checks on the next PR (`join`).
+- [x] 2.5 Make the Windows job a required check in `.context-kit/landing.json`, the repository's gate: it has no branch protection or rulesets, and adding them would also block the openspec workflow's archive push to main. `pr land` reads the gate from the default branch, so verify that it lists the Windows job among required checks on the next PR (`join`).
 
 ## 3. Join a workspace (slice `join`)
 
-- [ ] 3.1 Implement `setup --from <git-source> [<dir>]`:
+- [x] 3.1 Implement `setup --from <git-source> [<dir>]`:
   - pick the target, reuse a clone matching by host/owner/name, and refuse anything else with `TARGET_EXISTS` before writing
   - use `npm ci` when there's a lockfile
   - run `agents install` with the given options, then `repos setup` with defaults (`--clone` passed through)
   - return a JSON result per step, with remotes redacted
 
   Verify with `test/e2e/agents.test.mjs`, beside `Set up a workspace`, linked to `agent-installation / Join a workspace`, `Rerun repairs` and `Occupied target`. The fixture is a local bare repository holding a workspace whose committed lockfile pins the kit by absolute `file:` path, with `HOME` set to the scan root that holds the registered checkout.
-- [ ] 3.2 Add `--from` to `bin/hub.mjs` usage, `help` and the `addons-and-install`/`repositories` references. Verify with `test/e2e/help.test.mjs` and `node bin/hub.mjs validate`.
+- [x] 3.2 Add `--from` to `bin/hub.mjs` usage, `help` and the `addons-and-install`/`repositories` references. Verify with `test/e2e/help.test.mjs` and `node bin/hub.mjs validate`.
 
 ## 4. Agent-followable setup (slice `join`)
 
-- [ ] 4.1 Write `SETUP.md`. It must cover:
-  - prerequisites per OS, with the Windows specifics: `winget`, `npx.cmd` by full path or a stop to restart the agent, and no `npx.ps1`
+- [x] 4.1 Write `SETUP.md`. It must cover:
+  - prerequisites per OS, with the Windows specifics: `winget`, a `PATH` reload in PowerShell or a stop to restart the agent (calling `npx.cmd` by full path leaves npm and git off `PATH` for the steps after it), and no `npx.ps1`
   - which shell each step runs in
   - sign-in as an explicit user step, checked with `git ls-remote`
   - the one command for joining or creating a workspace

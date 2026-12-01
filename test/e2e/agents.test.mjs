@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
-import { WINDOWS, basics, environment, fakeCli, nodeInto, posixOnly, posixShell, searchPath, systemPath, windowsOnly, fileUrl, literal, shellWord, writable } from './support/platform.mjs';
+import { WINDOWS, basics, environment, fakeCli, nodeInto, npm, posixOnly, posixShell, searchPath, systemPath, windowsOnly, fileUrl, literal, shellWord, writable } from './support/platform.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -344,6 +344,89 @@ test('setup creates a pinned instance and installs it into agents', async t => {
     'guard:merge-guard:installed', 'hook:post-merge:skipped', 'hook:post-rewrite:skipped']);
   const add = (await calls()).find(call => call.args.includes('add') && call.args.includes('my-context'));
   assert.ok(add.args.includes(join(target, 'node_modules/context-kit/bin/mcp.mjs')) || add.args.includes(join(kit, 'bin/mcp.mjs')));
+});
+
+// A workspace as its first machine pushed it, to a bare repository: pinned to this core by its
+// absolute file: path with the lockfile committed, registering one repository. On this machine
+// that repository is checked out under the home directory, where repos setup looks.
+async function pushedWorkspace({ base, env, run }) {
+  const first = join(base, 'first');
+  assert.equal((await run(['init', first, '--kit', `file:${kit}`])).code, 0);
+  await repository(first, 'room', { title: 'the room', resource: 'https://github.com/me/room' });
+  await npm(['install', '--package-lock-only', '--offline', '--no-audit', '--no-fund', '--ignore-scripts'], { cwd: first, env });
+  const git = (cwd, ...args) => exec('git', args, { cwd, env: { ...env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+  await git(first, 'init', '-q', '-b', 'main');
+  await git(first, 'add', '-A');
+  await git(first, 'commit', '-qm', 'workspace');
+  const bare = join(base, 'context.git');
+  await git(base, 'clone', '-q', '--bare', first, bare);
+  const room = await gitCheckout(join(env.HOME, 'code', 'room'), 'https://github.com/me/room.git');
+  return { bare, room };
+}
+const offline = { npm_config_offline: 'true' };
+
+// spec: agent-installation / Join a workspace
+test('setup --from clones a workspace, installs its pinned core and agents, and records this machine\'s checkouts', async t => {
+  const machine = await fixture(t);
+  const { base, run } = machine;
+  const { bare, room } = await pushedWorkspace(machine);
+  const target = join(base, 'joined');
+  const joined = await run(['setup', '--from', bare, target, '--agent', 'claude'], offline);
+  assert.equal(joined.code, 0, JSON.stringify(joined.error));
+  assert.deepEqual([joined.json.root, joined.json.clone, joined.json.core], [target, 'cloned', 'npm ci']);
+  assert.equal((await exec('git', ['remote', 'get-url', 'origin'], { cwd: target })).stdout.trim(), bare);
+  assert.equal(JSON.parse(await readFile(join(target, 'node_modules/context-kit/package.json'), 'utf8')).name, 'context-kit');
+  assert.ok(joined.json.agents.results.some(item => item.kind === 'skill' && item.name === 'my-repos' && item.action === 'installed'), JSON.stringify(joined.json.agents.results));
+  assert.match(await readFile(join(base, 'claude/skills/my-repos/SKILL.md'), 'utf8'), /the room/);
+  assert.deepEqual(joined.json.repos.recorded.map(item => [item.id, item.path]), [['personal/main/room', room]]);
+  const listed = await run(['--root', target, 'repos']);
+  assert.deepEqual(listed.json.repositories.map(item => [item.id, item.status]), [['personal/main/room', 'located']]);
+});
+
+// spec: agent-installation / Rerun repairs
+test('setup --from into a clone of the same source reuses it and repairs the install', async t => {
+  const machine = await fixture(t);
+  const { base, run } = machine;
+  const { bare } = await pushedWorkspace(machine);
+  const target = join(base, 'joined');
+  assert.equal((await run(['setup', '--from', bare, target, '--agent', 'claude'], offline)).code, 0);
+  await writeFile(join(target, 'notes.txt'), 'untracked, kept');
+  await rm(join(base, 'claude/skills/reflect'), { recursive: true });
+  const again = await run(['setup', '--from', bare, target, '--agent', 'claude'], offline);
+  assert.equal(again.code, 0, JSON.stringify(again.error));
+  assert.equal(again.json.clone, 'reused');
+  assert.equal(await readFile(join(target, 'notes.txt'), 'utf8'), 'untracked, kept', 'nothing was cloned over it');
+  // Its record names the copy that was deleted, so the install puts it back as an update.
+  assert.equal(again.json.agents.results.find(item => item.kind === 'skill' && item.name === 'reflect').action, 'updated');
+  assert.ok(await exists(join(base, 'claude/skills/reflect/SKILL.md')));
+});
+
+// spec: agent-installation / Occupied target
+test('setup --from refuses a directory holding something else, before writing and without the source\'s credentials', async t => {
+  const { base, env, run } = await fixture(t);
+  const target = join(base, 'occupied');
+  await mkdir(target);
+  await writeFile(join(target, 'keep.txt'), 'mine');
+  const source = 'https://me:SECRET-TOKEN-123@git.example.invalid/me/context.git';
+  const refused = await run(['setup', '--from', source, target]);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.error.code, 'TARGET_EXISTS');
+  assert.ok(refused.error.message.includes(target), refused.error.message);
+  assert.equal(refused.stdout, '');
+  assert.ok(!JSON.stringify(refused).includes('SECRET-TOKEN'), JSON.stringify(refused));
+  assert.deepEqual(await readdir(target), ['keep.txt']);
+  assert.equal(await readFile(join(target, 'keep.txt'), 'utf8'), 'mine');
+  // A checkout of another source is no clone of this one either.
+  const other = await gitCheckout(join(base, 'other'), 'https://github.com/me/other.git');
+  await writeFile(join(other, 'README.md'), 'other');
+  assert.equal((await run(['setup', '--from', source, other])).error.code, 'TARGET_EXISTS');
+  // The default directory is named from the source's clean form, so a token in its query never
+  // names it either.
+  await mkdir(join(env.HOME, 'context'));
+  await writeFile(join(env.HOME, 'context/keep.txt'), 'mine');
+  const named = await run(['setup', '--from', 'https://git.example.invalid/me/context.git?private_token=SECRET-TOKEN-456']);
+  assert.deepEqual([named.error.code, named.error.details.path], ['TARGET_EXISTS', join(env.HOME, 'context')]);
+  assert.ok(!JSON.stringify(named).includes('SECRET-TOKEN'), JSON.stringify(named));
 });
 
 const repository = (workspace, name, fields) => writeFile(join(workspace, 'hubs/personal', `${name}.md`),

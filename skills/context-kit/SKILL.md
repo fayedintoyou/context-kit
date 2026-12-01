@@ -17,7 +17,7 @@ To help, read the topic that fits. The same topics are available as
 
 | Topic | Read when |
 |---|---|
-| `getting-started` | Setting up, or explaining what Context Kit is |
+| `getting-started` | Setting up, joining a workspace on a new machine (`SETUP.md` in the repository walks an agent through it), or explaining what Context Kit is |
 | `knowledge` | Hubs, OKF concepts, frontmatter, trust and freshness, validation |
 | `navigating` | Finding things: context, browse, read, search, links |
 | `capturing` | Saving findings as notes and reviewing them |

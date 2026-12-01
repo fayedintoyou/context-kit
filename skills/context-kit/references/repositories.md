@@ -372,8 +372,9 @@ CLI, Copilot CLI and Cursor are not asked.
 
 ### A new machine
 
-Once the workspace is on the machine (`git clone` it, `npm install`), one command
-makes every listed repository active:
+`setup --from <workspace-git-url>` clones the workspace, installs it and runs
+`repos setup` with its defaults (see `addons-and-install`). Once the workspace is on
+the machine, one command makes every listed repository active:
 
 ```sh
 npm run hub -- repos setup                       # scan ~ two levels deep, report the rest

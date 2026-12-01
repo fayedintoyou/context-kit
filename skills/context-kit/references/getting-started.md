@@ -17,6 +17,16 @@ This creates `~/context` pinned to a core commit, runs `npm install`, and instal
 the enabled skills and an MCP server into Claude Code and Codex. Restart the agents
 afterwards. To create a workspace without installing it: `context-kit init <dir>`.
 
+Already have a workspace on another machine? Join it here with one command (see
+`addons-and-install`):
+
+```sh
+npx -y github:fayedintoyou/context-kit setup --from <workspace-git-url> --agent claude,codex
+```
+
+`SETUP.md` at the root of the Context Kit repository walks an agent through a new
+machine, step by step, on macOS, Linux and Windows.
+
 ## First commands (inside the workspace)
 
 ```sh

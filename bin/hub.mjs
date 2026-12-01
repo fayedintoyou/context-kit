@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { initWorkspace, selectRoot, KIT_ACTOR } from '../lib/workspace.mjs';
-import { installAgents, agentStatus, uninstallAgents, setupWorkspace } from '../lib/install.mjs';
+import { installAgents, agentStatus, uninstallAgents, setupWorkspace, joinWorkspace } from '../lib/install.mjs';
 import { execute } from '../lib/operations.mjs';
 import { resolve } from 'node:path';
 import { parseArgs } from '../lib/arguments.mjs';
@@ -10,6 +10,7 @@ const help = `Usage: context-kit [--root <directory>] <command>        (context-
   help [topic]
   init <new-directory> [--kit <npm-spec>] [--addons a,b|none]
   setup <new-directory> [--kit <npm-spec>] [--addons a,b|none] [agents install options]
+  setup --from <git-source> [<directory>] [--clone a,b] [agents install options]   (join an existing workspace; again repairs it)
   agents install [--agent claude,codex,gemini,copilot,cursor|all] [--scope user|project] [--project <dir>] [--name <server>] [--link] [--force] [--adopt] [--allow-write] [--global-mcp]
       [--global-rule | --no-global-rule]   (a Claude Code user rule; kept by later installs until --no-global-rule)
   agents status | agents uninstall [--agent claude,codex] [--force] [--adopt]
@@ -43,7 +44,7 @@ Root precedence: --root, CONTEXT_KIT_ROOT, toolkit checkout (read-only).`;
 try {
   const { options, positional } = parseArgs(process.argv.slice(2), ['--root', '--inbox', '--store', '--kit', '--by', '--offset', '--frontmatter', '--file', '--addons', '--agent', '--scope', '--project', '--link', '--force', '--adopt', '--allow-write', '--global-mcp', '--global-rule', '--no-global-rule', '--name', '--help', '--path', '--ref', '--to', '--check', '--alias', '--title', '--concept', '--description', '--ready', '--rehearse',
     '--sha', '--repo', '--wait', '--timeout', '--method', '--skip-review', '--no-checks', '--bootstrap-policy', '--depth', '--scan', '--clone', '--ask',
-    '--source', '--strict', '--format', '--write', '--hub', '--at', '--full', '--role', '--budget', '--seed', '--check-mcp'], ['--scan']);
+    '--source', '--strict', '--format', '--write', '--hub', '--at', '--full', '--role', '--budget', '--seed', '--check-mcp', '--from'], ['--scan']);
   if (options['--help']) { process.stdout.write(help + '\n'); }
   else {
     const [command, ...args] = positional;
@@ -56,12 +57,20 @@ try {
     if (options['--global-rule'] && options['--no-global-rule']) fail('INVALID_INPUT', 'Pass --global-rule or --no-global-rule, not both');
     if (!['agents', 'setup'].includes(command) && installFlags.some(flag => options[flag])) fail('INVALID_INPUT', 'Install options apply only to agents and setup');
     if (options['--addons'] && !['init', 'setup'].includes(command)) fail('INVALID_INPUT', '--addons applies only to init and setup');
-    if ((command === 'init' || command === 'setup') && args.length === 1) {
+    if (options['--from'] !== undefined && command !== 'setup') fail('INVALID_INPUT', '--from applies only to setup');
+    const installArgs = () => installFlags.flatMap(flag => options[flag] === undefined ? [] : options[flag] === true ? [flag] : [flag, options[flag]]);
+    if (command === 'setup' && options['--from'] !== undefined) {
+      if (args.length > 1) fail('INVALID_INPUT', help);
+      if (options['--kit'] || options['--addons']) fail('INVALID_INPUT', "--kit and --addons don't apply to setup --from: the workspace's own pin and addons do");
+      if (options['--root'] || options['--inbox'] || options['--store']) fail('INVALID_INPUT', 'setup takes its destination as an argument');
+      if (options['--scan'] || options['--ask'] || options['--depth'] !== undefined) fail('INVALID_INPUT', 'setup --from runs repos setup with its defaults; of its options it takes only --clone');
+      result = await joinWorkspace(options['--from'], args[0], { installArgs: installArgs(), clone: list(options['--clone']) ?? [] });
+    } else if ((command === 'init' || command === 'setup') && args.length === 1) {
       if (options['--root'] || options['--inbox'] || options['--store']) fail('INVALID_INPUT', `${command} takes its destination as an argument`);
+      if (options['--clone']) fail('INVALID_INPUT', '--clone applies to setup only with --from, and to repos setup');
       if (command === 'init') result = await initWorkspace(args[0], { kit: options['--kit'], addons: list(options['--addons']) });
       else {
-        const installArgs = installFlags.flatMap(flag => options[flag] === undefined ? [] : options[flag] === true ? [flag] : [flag, options[flag]]);
-        result = await setupWorkspace(args[0], { kit: options['--kit'], addons: list(options['--addons']), installArgs });
+        result = await setupWorkspace(args[0], { kit: options['--kit'], addons: list(options['--addons']), installArgs: installArgs() });
       }
     } else if (command === 'agents') {
       const root = (await selectRoot(options['--root'] || process.env.CONTEXT_KIT_ROOT)).root;
