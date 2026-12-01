@@ -109,7 +109,8 @@ cd "$(mktemp -d)" && case "$(uname -s)-$(uname -m)" in
   *) echo "No Context Kit executable for $(uname -s) $(uname -m)" >&2; false ;;
 esac && u=https://github.com/fayedintoyou/context-kit/releases/download/v0.2.0 &&
 curl -fsSLO "$u/$a" && curl -fsSLO "$u/SHA256SUMS" &&
-want=$(grep " $a\$" SHA256SUMS | cut -d' ' -f1) && [ -n "$want" ] &&
+want=$(grep " $a\$" SHA256SUMS | cut -d' ' -f1) &&
+{ [ -n "$want" ] || { echo "SHA256SUMS lists no $a" >&2; false; }; } &&
 have=$( (sha256sum "$a" 2>/dev/null || shasum -a 256 "$a") | cut -d' ' -f1) &&
 { [ "$want" = "$have" ] || { echo "checksum mismatch for $a" >&2; false; }; } &&
 chmod +x "$a" && ./"$a" setup --from <workspace-git-url> --agent claude,codex

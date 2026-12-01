@@ -365,6 +365,22 @@ test('an asset that does not match SHA256SUMS is refused and nothing is stored o
   assert.equal(await exists(m.env.XDG_BIN_HOME), false);
 });
 
+// Setup stores the release before it creates the workspace, so a refused download leaves none;
+// what init would refuse is still reported first.
+test('setup whose release cannot be installed leaves no workspace, and reports a taken target first', executableOnly, async t => {
+  const m = await machine(t);
+  const server = await releaseServer(t, await release(m, '9.9.9', 'f'.repeat(64)));
+  const extra = { CONTEXT_KIT_RELEASE_URL: server.url };
+  const workspace = join(m.base, 'workspace');
+  const refused = await m.run(['setup', workspace, '--kit', 'github:fayedintoyou/context-kit#v9.9.9', '--agent', 'claude'], { extra });
+  assert.equal(refused.error.code, 'CHECKSUM_MISMATCH', refused.stderr);
+  assert.equal(await exists(workspace), false);
+  await mkdir(workspace);
+  const taken = await m.run(['setup', workspace, '--kit', 'github:fayedintoyou/context-kit#v9.9.9', '--agent', 'claude'], { extra });
+  assert.equal(taken.error.code, 'WORKSPACE_EXISTS', taken.stderr);
+  assert.equal(server.requests[`/v9.9.9/${asset}`], 1, 'no second download for a taken target');
+});
+
 // spec: core-executable / Install from a download
 test('agents install from a download stores it and points entry points at the stored copy', executableOnly, async t => {
   const m = await machine(t, { agents: ['claude'] });

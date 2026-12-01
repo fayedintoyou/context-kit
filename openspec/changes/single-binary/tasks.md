@@ -103,7 +103,7 @@
   `test/e2e/executable.test.mjs` linked to `agent-installation / Create with the
   executable`, `Join with the executable` and `Join a workspace pinned to a commit`, with
   no `npm` or `node` on `PATH`.
-- [ ] 2.5 Add `.github/workflows/release.yml`, triggered by `v*` tags, `workflow_dispatch`,
+- [x] 2.5 Add `.github/workflows/release.yml`, triggered by `v*` tags, `workflow_dispatch`,
   and pull requests touching it or the build script, with three jobs:
   - `build`: check the tag against the version, then build the five `--release` targets
     and `SHA256SUMS`
