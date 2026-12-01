@@ -504,7 +504,7 @@ test('repos setup --ask locates and clones what the answers say, then refreshes 
   // Prompts come in id order: garden, then the room.
   const setup = await cliInput(`clone\n${room}\n`, 'repos', 'setup', '--ask');
   assert.equal(setup.code, 0, JSON.stringify(setup.error));
-  assert.match(setup.stderr, /garden \(personal\/main\/garden, file:\/.*\/garden\) is missing/);
+  assert.match(setup.stderr, /garden \(personal\/main\/garden, file:(?:[a-z]:)?\/.*\/garden\) is missing/);
   assert.match(setup.stderr, /the room \(personal\/main\/room, github\.com\/me\/room\) is missing/);
   const garden = await realpath(join(env.HOME, 'garden'));
   assert.deepEqual(setup.json.cloned, [{ id: 'personal/main/garden', path: garden }]);
