@@ -78,6 +78,29 @@ untracked `.state/checkouts.json`:
 
 Recording and cloning are CLI-only; agents run them when you ask.
 
+### How a clone runs
+
+`repos clone` and `repos setup` (the clone it makes for a repository you name or
+answer `clone` for) run git one hardened way, whatever your git config says:
+
+- Only these transports are allowed: `https` and `ssh`, plus `file` for a
+  repository a workspace hub registers by local path or `file:` URL, plus `http`
+  and `git` because you ran the clone yourself. The kit sets `GIT_ALLOW_PROTOCOL`
+  for the clone to that list, replacing any value your shell has, and git then
+  ignores every `protocol.<name>.allow` setting. `ext::` commands, `fd` and custom
+  `foo::` remote helpers never run.
+- An `insteadOf` rewrite to a transport that isn't on the list fails the clone
+  with `CLONE_FAILED` (`reason: git failed`) rather than using it. That includes
+  an `https://` upstream rewritten to a local mirror: it no longer clones, even
+  with an explicit `repos clone`. Register the mirror's path or `file:` URL in a
+  workspace hub instead, or clone it yourself and `repos locate` it.
+- Hooks are off (a template's `post-checkout`, a global `core.hooksPath`), submodules
+  are not cloned, and `--` ends git's options before the upstream.
+- Your credential helpers, `insteadOf` rewrites to an allowed transport and SSH
+  settings still apply, and a prompt still asks you for a password or passphrase.
+- The clone's directory is created by the call and removed if the clone fails, so a
+  failed clone leaves nothing and records nothing.
+
 ### Which repository is this
 
 `repos which [<path>]` (default: the current directory) finds the innermost git
