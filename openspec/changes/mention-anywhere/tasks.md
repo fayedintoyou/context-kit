@@ -122,7 +122,7 @@ network-free:
 
 - [x] 4.1 In `edge/cloudflare/src/index.mjs`:
   - Parse each `ALLOWED_REDIRECT_HOSTS` entry as a bare host or `host/prefix/`. An entry with `*`, a scheme, or a prefix not ending in `/` makes the edge answer `EDGE_MISCONFIGURED`.
-  - Match a prefix entry per design Decision 8: `https:`, no username or password, default port, parsed hostname exactly the host, parsed pathname exactly `/prefix/<segment>` with `<segment>` 1–200 characters of `[A-Za-z0-9_-]`, empty search and hash, and the raw URI containing that pathname literally. That catches `\`, `..` and `%2e%2e`, which WHATWG parsing rewrites.
+  - Match a prefix entry per design Decision 8: `https:`, no username or password, default port, parsed hostname exactly the host, parsed pathname exactly `/prefix/<segment>` with `<segment>` 1–200 characters of `[A-Za-z0-9_-]`, empty search and hash, and the raw URI exactly `https://` plus the host (any case) plus that pathname. That catches `\`, `..`, `.` segments, `%2e` in the host, `:443` and `https:host` forms, which WHATWG parsing rewrites.
   - Extend `DEFAULT_REDIRECT_HOSTS` with the six Google prefixes.
   - Keep the provider cache keyed by the parsed entries.
   - Never set `clientIdMetadataDocumentEnabled`.

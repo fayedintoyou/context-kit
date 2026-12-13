@@ -285,12 +285,16 @@ test('registration with a redirect host off the allowlist fails', async () => {
 // spec: remote-access / Prefix entry matched exactly
 test('a prefix entry matches https, the exact host and one path segment, and nothing else', async t => {
   await startEdge('prefix', { ORIGIN_URL: origin.url, ORIGIN_TOKEN, ALLOWED_REDIRECT_HOSTS: 'host.example/r/' });
-  const accepted = ['https://host.example/r/abc', 'https://HOST.EXAMPLE/r/abc'];
+  const accepted = ['https://host.example/r/abc', 'https://HOST.EXAMPLE/r/abc', 'HTTPS://Host.Example/r/abc'];
   const refused = ['http://host.example/r/abc', 'https://host.example/x/abc', 'https://host.example/r/',
     'https://host.example/r/abc/def', 'https://host.example/r/abc?x=1', 'https://host.example/r/..%2Fx',
     'https://host.example/r/../x', 'https://host.example/r/%2e%2e/x', 'https://host.example/r\\abc',
     'https://host.example/r/%5Cabc', 'https://user@host.example/r/abc', 'https://host.example./r/abc',
     'https://host.example:8443/r/abc', 'https://sub.host.example/r/abc',
+    // Beyond the scenario: URIs the URL parser rewrites into a match, from the output review.
+    'https://host.example/x/../r/abc', 'https://host.example/./r/abc', 'https://host%2eexample/r/abc',
+    'https://host.example:443/r/abc', 'https:host.example/r/abc', 'https:/host.example/r/abc',
+    'https:///host.example/r/abc',
     // Beyond the scenario: an empty query or fragment, whitespace and the segment's length limit.
     'https://host.example/r/abc?', 'https://host.example/r/abc#', 'https://host.example/r/abc#frag',
     ' https://host.example/r/abc', 'https://host.example/r/abc ', `https://host.example/r/${'a'.repeat(201)}`];
@@ -368,7 +372,9 @@ test('other Google-hosted pages are refused and Client ID Metadata Documents sta
   for (const uri of ['https://evil.googleusercontent.com/r/x', 'https://oauth-redirect.googleusercontent.com/other/x',
     'https://googleusercontent.com/r/x', 'https://oauth-redirect.googleusercontent.com/r/x/y',
     'https://oauth-redirect.googleusercontent.com/r/', 'https://oauth-redirect.googleusercontent.com/r',
-    'https://oauth-redirect-sandbox.googleusercontent.com./r/x', 'https://oauth-redirect-prod.googleusercontent.com/r/x']) {
+    'https://oauth-redirect-sandbox.googleusercontent.com./r/x', 'https://oauth-redirect-prod.googleusercontent.com/r/x',
+    'https://oauth-redirect.googleusercontent.com/x/../r/x', 'https://oauth-redirect.googleusercontent.com/./r/x',
+    'https://oauth-redirect.googleusercontent.com:443/r/x']) {
     await t.test(`refuses ${uri}`, async () => {
       const { status, client } = await register(edges.main, { redirectUris: [uri] });
       assert.equal(status, 400);

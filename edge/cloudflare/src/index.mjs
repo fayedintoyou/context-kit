@@ -238,8 +238,9 @@ function redirectRules(env) {
 
 // A bare host matches the URI's hostname. A prefix entry matches https, no userinfo, the default
 // port, exactly the host, a path of the prefix plus one segment, and no query or fragment. The raw
-// URI must hold that path literally: the URL parser rewrites `\`, `..` and `%2e%2e`, which must
-// be refused, not normalized into a match.
+// URI must be exactly `https://` + host + that path, host case aside: the URL parser rewrites `\`,
+// `..`, `%2e%2e`, `%2e` in a host, a `:443` port and `https:/host` forms, which must be refused,
+// not normalized into a match.
 function redirectAllowed(uri, rules) {
   const raw = String(uri);
   let url;
@@ -247,8 +248,10 @@ function redirectAllowed(uri, rules) {
   return rules.some(({ host, prefix }) => {
     if (url.hostname !== host) return false;
     if (prefix === undefined) return true;
+    const head = 'https://'.length + host.length;
     return url.protocol === 'https:' && !url.username && !url.password && url.port === ''
-      && PRINTABLE_ASCII.test(raw) && !/[?#]/.test(raw) && raw.includes(url.pathname)
+      && PRINTABLE_ASCII.test(raw) && !/[?#]/.test(raw)
+      && raw.slice(0, head).toLowerCase() === `https://${host}` && raw.slice(head) === url.pathname
       && url.pathname.startsWith(`/${prefix}`) && REDIRECT_SEGMENT.test(url.pathname.slice(prefix.length + 1));
   });
 }

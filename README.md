@@ -4,7 +4,7 @@ Working context usually ends up split between one machine's directories and each
 
 From any directory, naming a registered project lets a coding agent find its local checkout, or clone it if it is missing, and start working. Over a remote MCP server, Claude, ChatGPT and Gemini read the same hubs for projects or general topics and capture notes back.
 
-Each hub is a folder of plain Markdown in the [Open Knowledge Format](https://github.com/GoogleCloudPlatform/open-knowledge-format) (OKF) v0.2, with provenance and freshness metadata so other OKF tools can read it. Context Kit ships a CLI and MCP server as one executable per platform for macOS, Linux and Windows. Optional addons supply working methods such as cross-repository OpenSpec specs, independent review, reflection, behavior maps and PR landing; the hubs themselves work without them. Sharing a format does not imply sharing data or credentials.
+Each hub is a folder of plain Markdown in the [Open Knowledge Format](https://github.com/GoogleCloudPlatform/open-knowledge-format) (OKF) v0.2, with provenance and freshness metadata so other OKF tools can read it. Context Kit ships a CLI and MCP server as one executable per platform for macOS, Linux and Windows. Optional addons supply working methods such as cross-repository OpenSpec specs, independent review, reflection and behavior maps; the hubs themselves work without them. Sharing a format does not imply sharing data or credentials.
 
 ## Start here
 

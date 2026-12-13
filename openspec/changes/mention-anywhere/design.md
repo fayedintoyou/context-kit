@@ -36,7 +36,6 @@ against the kit's trust model:
   `https://vertexaisearch.cloud.google.com/oauth-redirect` with a manually entered client
   ID and secret, and doesn't support secretless PKCE clients
   ([docs](https://docs.cloud.google.com/gemini-enterprise/client/team/admin/custom-mcp-server)).
-- Rewriting the README's opening.
 
 ## Decisions
 
@@ -310,10 +309,10 @@ Google documents:
   - the parsed pathname is exactly `/prefix/<segment>`, where `<segment>` is 1–200
     characters of `[A-Za-z0-9_-]`;
   - there is no query or fragment.
-- The raw URI string must also contain that same pathname literally. The WHATWG parser
-  rewrites `\` to `/` and resolves `..`, `%2e%2e` and similar, so a URI such as
-  `/r/../x` or `/r/%2e%2e/x` differs from its parsed form and is refused, not
-  normalized into a match. `%2F` and `%5C` fail the segment rule.
+- The raw URI string must be exactly `https://`, the host (in any case) and that same
+  pathname. The WHATWG parser rewrites `\` to `/`, resolves `..`, `%2e%2e` and `.`
+  segments, decodes `%2e` in a host, drops a `:443` port and repairs `https:host` forms,
+  so such a URI differs from its parsed form and is refused, not normalized into a match. `%2F` and `%5C` fail the segment rule.
 - Restricting what follows the prefix to one segment is stricter than Google's `*`. It
   fits the documented example, `user_bound_custom-mcp-<hex>`, and the live check (task
   6.4) confirms it. If Gemini sends anything wider, the rule is widened there, never
