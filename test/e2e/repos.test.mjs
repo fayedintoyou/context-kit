@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -222,6 +222,158 @@ test('clone makes a checkout of the upstream and records it, refusing an existin
   assert.equal((await readFile(join(env.HOME, 'garden/README.md'), 'utf8')).replace(/\r\n/g, '\n'), 'hello\n');
   assert.equal((await cli('repos')).json.repositories[0].status, 'located');
   assert.equal((await cli('repos', 'clone', 'garden', join(env.HOME, 'garden'))).error.code, 'DESTINATION_EXISTS');
+});
+
+// ---- The hardened clone: the user's config and environment cannot widen what a clone runs ----
+
+// The CLI under an environment of the test's own, as a caller's shell would hold it.
+const cliUnder = (f, env, ...args) => exec(kitHub.file, [...kitHub.args, '--root', f.workspace, ...args], { env })
+  .then(({ stdout }) => ({ code: 0, json: JSON.parse(stdout) }), error => ({ code: error.code, error: JSON.parse(error.stderr.trim().split('\n').pop()).error }));
+// A path as git config and sh read it, on Windows as well.
+const slashes = path => path.replaceAll('\\', '/');
+// The user's global git config, written as text; the environment that names it, with no system config.
+async function userConfig(f, text) {
+  const config = join(f.base, `user-${Math.random().toString(16).slice(2)}.gitconfig`);
+  await writeFile(config, text);
+  return environment(f.env, { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' });
+}
+// Plain git, with the same environment a clone would see, and no hardening: the control that shows
+// a marker would have been written had the kit not refused.
+const plainClone = (env, upstream, destination) => exec('git', ['clone', '--quiet', upstream, destination], { env }).catch(() => null);
+const writeHook = async (path, marker) => {
+  await mkdir(join(path, '..'), { recursive: true });
+  await writeFile(path, `#!/bin/sh\necho ran > "${slashes(marker)}"\n`);
+  await chmod(path, 0o755);
+};
+
+// spec: repository-registry / No hook runs during a clone
+test('no template or global hook runs during repos clone or repos setup --clone', async t => {
+  const f = await fixture(t);
+  const marker = name => join(f.base, `${name}.ran`);
+  await writeHook(join(f.base, 'hooks/post-checkout'), marker('hooksPath'));
+  await writeHook(join(f.base, 'template/hooks/post-checkout'), marker('template'));
+  const both = await userConfig(f, `[init]\n\ttemplateDir = ${slashes(join(f.base, 'template'))}\n[core]\n\thooksPath = ${slashes(join(f.base, 'hooks'))}\n`);
+  const templateOnly = await userConfig(f, `[init]\n\ttemplateDir = ${slashes(join(f.base, 'template'))}\n`);
+  const alpha = await f.upstream('alpha');
+  const beta = await f.upstream('beta');
+  // Control: plain git runs each kind of hook under these configs.
+  await plainClone(both, alpha, join(f.base, 'control-both'));
+  assert.ok(await exists(marker('hooksPath')), 'a global core.hooksPath hook runs under plain git');
+  await plainClone(templateOnly, alpha, join(f.base, 'control-template'));
+  assert.ok(await exists(marker('template')), 'a template post-checkout hook runs under plain git');
+  await Promise.all([rm(marker('hooksPath')), rm(marker('template'))]);
+  await f.register('personal', 'alpha', { title: 'alpha', resource: alpha });
+  await f.register('personal', 'beta', { title: 'beta', resource: beta });
+  const cloned = await cliUnder(f, both, 'repos', 'clone', 'alpha');
+  assert.equal(cloned.code, 0, JSON.stringify(cloned.error));
+  const setup = await cliUnder(f, both, 'repos', 'setup', '--clone', 'beta');
+  assert.equal(setup.code, 0, JSON.stringify(setup.error));
+  assert.deepEqual(setup.json.cloned.map(item => item.id), ['personal/main/beta']);
+  for (const name of ['alpha', 'beta']) assert.ok(await exists(join(f.env.HOME, name, 'README.md')), `${name} was checked out`);
+  assert.ok(!await exists(marker('hooksPath')), 'no core.hooksPath hook ran');
+  assert.ok(!await exists(marker('template')), 'no template hook ran');
+  // The same under the template-only config, which a core.hooksPath would otherwise mask.
+  await f.register('personal', 'gamma', { title: 'gamma', resource: await f.upstream('gamma') });
+  assert.equal((await cliUnder(f, templateOnly, 'repos', 'clone', 'gamma')).code, 0);
+  assert.ok(!await exists(marker('template')), 'no template hook ran');
+  // And a core.hooksPath the caller hands over as GIT_CONFIG_COUNT settings, which the clone keeps
+  // like the global file but cannot use to turn hooks back on.
+  const injected = environment(f.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: slashes(join(f.base, 'hooks')) });
+  await plainClone(injected, alpha, join(f.base, 'control-injected'));
+  assert.ok(await exists(marker('hooksPath')), 'a core.hooksPath hook injected through GIT_CONFIG_COUNT runs under plain git');
+  await rm(marker('hooksPath'));
+  await f.register('personal', 'delta', { title: 'delta', resource: await f.upstream('delta') });
+  assert.equal((await cliUnder(f, injected, 'repos', 'clone', 'delta')).code, 0);
+  assert.ok(await exists(join(f.env.HOME, 'delta/README.md')), 'delta was checked out');
+  assert.ok(!await exists(marker('hooksPath')), 'no injected core.hooksPath hook ran');
+});
+
+// spec: repository-registry / A rewrite to ext is refused
+test('an insteadOf rewrite to ext:: or to a custom remote helper fails, whatever protocol config and GIT_ALLOW_PROTOCOL the caller has', async t => {
+  const f = await fixture(t);
+  const marker = name => join(f.base, `${name}.ran`);
+  const bin = join(f.base, 'bin');
+  await mkdir(bin);
+  // An extensionless sh script on every platform, as a hook is: Git for Windows runs one as a remote
+  // helper but not a .cmd shim.
+  await writeFile(join(bin, 'git-remote-foo'), `#!/bin/sh\necho ran > "${slashes(marker('foo'))}"\nexit 1\n`);
+  await chmod(join(bin, 'git-remote-foo'), 0o755);
+  const env = await userConfig(f, [
+    '[protocol "ext"]\n\tallow = always', '[protocol "foo"]\n\tallow = always',
+    `[url "ext::sh -c touch% ${slashes(marker('ext'))}"]\n\tinsteadOf = https://example.test/team/ext-bomb`,
+    '[url "foo::anything"]\n\tinsteadOf = https://example.test/team/foo-bomb', ''].join('\n'));
+  // The caller's own environment allows both, as a stale variable in a shell profile might.
+  const caller = environment(env, { GIT_ALLOW_PROTOCOL: 'ext:foo:https', PATH: [bin, env.PATH ?? env.Path].join(delimiter) });
+  await f.register('personal', 'ext-bomb', { title: 'ext bomb', resource: 'https://example.test/team/ext-bomb' });
+  await f.register('personal', 'foo-bomb', { title: 'foo bomb', resource: 'https://example.test/team/foo-bomb' });
+  // Control: plain git under this very environment runs both.
+  await plainClone(caller, 'https://example.test/team/ext-bomb', join(f.base, 'control-ext'));
+  await plainClone(caller, 'https://example.test/team/foo-bomb', join(f.base, 'control-foo'));
+  assert.ok(await exists(marker('ext')), 'plain git runs the ext:: command');
+  assert.ok(await exists(marker('foo')), 'plain git runs the foo remote helper');
+  await Promise.all([rm(marker('ext')), rm(marker('foo'))]);
+  for (const name of ['ext-bomb', 'foo-bomb']) {
+    const refused = await cliUnder(f, caller, 'repos', 'clone', name);
+    assert.equal(refused.error?.code, 'CLONE_FAILED', JSON.stringify(refused));
+    assert.equal(refused.error.details.reason, 'git failed', 'refused by git, not for lack of a network');
+    assert.ok(!await exists(join(f.env.HOME, name)), `nothing is left at ${name}'s destination`);
+  }
+  assert.ok(!await exists(marker('ext')), 'the ext:: command did not run');
+  assert.ok(!await exists(marker('foo')), 'the foo remote helper did not run');
+  assert.deepEqual((await cliUnder(f, caller, 'repos')).json.repositories.map(item => item.status), ['missing', 'missing']);
+});
+
+// spec: repository-registry / A rewrite to a local path is refused
+test('an insteadOf rewrite of an https upstream to a local bare repository fails even with protocol.file.allow=always', async t => {
+  const f = await fixture(t);
+  const bare = fileURLToPath(await f.upstream('mirror'));
+  const env = await userConfig(f, `[protocol "file"]\n\tallow = always\n[url "${slashes(bare)}"]\n\tinsteadOf = https://example.test/team/mirror\n`);
+  await f.register('personal', 'mirror', { title: 'mirror', resource: 'https://example.test/team/mirror' });
+  // Control: plain git follows the rewrite to the local copy.
+  assert.ok(await plainClone(env, 'https://example.test/team/mirror', join(f.base, 'control')), 'plain git clones the mirror');
+  assert.ok(await exists(join(f.base, 'control/README.md')));
+  const refused = await cliUnder(f, env, 'repos', 'clone', 'mirror');
+  assert.equal(refused.error?.code, 'CLONE_FAILED', JSON.stringify(refused));
+  assert.equal(refused.error.details.reason, 'git failed', 'refused by git, not for lack of a network');
+  assert.ok(!await exists(join(f.env.HOME, 'mirror')), 'nothing is left at the destination');
+  assert.equal((await cliUnder(f, env, 'repos')).json.repositories[0].status, 'missing');
+});
+
+// spec: repository-registry / Explicit clone keeps plaintext transports
+test('repos clone still tries an http:// or git:// upstream, which fails only on the network', async t => {
+  const f = await fixture(t);
+  await f.register('personal', 'orchard', { title: 'orchard', resource: 'http://127.0.0.1:1/team/orchard' });
+  await f.register('personal', 'grove', { title: 'grove', resource: 'git://127.0.0.1:1/team/grove' });
+  for (const name of ['orchard', 'grove']) {
+    const failed = await f.cli('repos', 'clone', name);
+    assert.equal(failed.error?.code, 'CLONE_FAILED', JSON.stringify(failed));
+    assert.equal(failed.error.details.reason, 'network error', `${name}: git attempted the transport`);
+    assert.ok(!await exists(join(f.env.HOME, name)), 'nothing is left at the destination');
+  }
+  // A failed clone into a path whose parents are new removes those parents too, but not one that holds something else.
+  const nested = await f.cli('repos', 'clone', 'orchard', join(f.base, 'fresh/a/b/orchard'));
+  assert.equal(nested.error?.code, 'CLONE_FAILED');
+  assert.ok(!await exists(join(f.base, 'fresh')), 'the parents this call made are gone');
+  await mkdir(join(f.base, 'kept/inner'), { recursive: true });
+  assert.equal((await f.cli('repos', 'clone', 'orchard', join(f.base, 'kept/inner/orchard'))).error?.code, 'CLONE_FAILED');
+  assert.ok(await exists(join(f.base, 'kept/inner')), 'a parent that already existed stays');
+});
+
+// spec: repository-registry / Command-like resources never register
+test('a resource that is an ext:: command or an option never registers, and opening it by title runs nothing', async t => {
+  const f = await fixture(t);
+  const marker = join(f.base, 'ran');
+  await f.register('personal', 'bomb', { title: 'bomb', resource: `ext::sh -c touch% ${slashes(marker)}` });
+  await f.register('personal', 'option', { title: 'option', resource: `--upload-pack=touch ${slashes(marker)}` });
+  const validated = await f.cli('validate');
+  assert.equal(validated.error?.code, 'INVALID_REPOSITORY', JSON.stringify(validated));
+  for (const id of ['bomb', 'option']) assert.match(validated.error.message, new RegExp(`personal/main/${id}: resource must be the repository's git upstream`));
+  for (const title of ['bomb', 'option']) {
+    assert.equal((await f.cli('repos', 'open', title)).error?.code, 'UNKNOWN_REPOSITORY');
+    assert.equal((await f.cli('repos', 'clone', title)).error?.code, 'UNKNOWN_REPOSITORY');
+  }
+  assert.ok(!await exists(marker), 'no command ran');
+  assert.deepEqual((await f.cli('repos')).json.repositories, []);
 });
 
 // spec: repository-registry / Scan finds checkouts
@@ -1475,16 +1627,18 @@ test('repos which and repos sync from a linked workspace\'s post-merge hook, whe
 });
 
 // spec: repository-registry / Clone and record
-test('repos clone keeps the user\'s git config file (insteadOf, credential helpers) and ignores an inherited GIT_DIR and injected config', async t => {
+test('repos clone keeps the user\'s git config file (insteadOf, credential helpers) and ignores an inherited GIT_DIR and GIT_CONFIG_PARAMETERS', async t => {
   const f = await fixture(t);
-  await f.register('personal', 'garden', { title: 'garden', resource: 'https://github.com/me/garden' });
   const bare = fileURLToPath(await f.upstream('garden'));
-  // The user's own global config, as GIT_CONFIG_GLOBAL names it: rewrites the upstream to the local bare copy.
+  // A workspace upstream that is a file: URL, so a clone may use the file transport, naming a repository that is not there.
+  const nowhere = fileUrl(join(f.base, 'nowhere.git'));
+  await f.register('personal', 'garden', { title: 'garden', resource: nowhere });
+  // The user's own global config, as GIT_CONFIG_GLOBAL names it: rewrites that upstream to the local bare copy.
   const config = join(f.base, 'user.gitconfig');
-  await writeFile(config, `[url "${fileUrl(bare)}"]\n\tinsteadOf = https://github.com/me/garden\n[protocol "file"]\n\tallow = always\n`);
+  await writeFile(config, `[url "${fileUrl(bare)}"]\n\tinsteadOf = ${nowhere}\n`);
   const other = await f.checkout(join(f.base, 'other'), { origin: 'https://github.com/someone/else' });
   const env = { ...f.env, GIT_CONFIG_GLOBAL: config, GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other,
-    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.file:///nowhere.insteadOf', GIT_CONFIG_VALUE_0: 'https://github.com/me/garden' };
+    GIT_CONFIG_PARAMETERS: `'url.${fileUrl(join(f.base, 'elsewhere.git'))}.insteadOf'='${nowhere}'` };
   const destination = join(f.base, 'code/garden');
   const cloned = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', f.workspace, 'repos', 'clone', 'garden', destination], { env })).stdout);
   assert.equal(cloned.repository.status, 'located');

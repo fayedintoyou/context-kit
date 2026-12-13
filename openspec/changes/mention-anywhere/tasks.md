@@ -12,22 +12,22 @@ network-free:
 
 ## 1. hardened-clone
 
-- [ ] 1.1 In `lib/repos.mjs`, add `hardenedClone(repository, destination, { explicit, local, auto })`. Its environment is `gitEnvironment({ keepConfig: true })` with:
+- [x] 1.1 In `lib/repos.mjs`, add `hardenedClone(repository, destination, { explicit, local, auto })`. Its environment is `gitEnvironment({ keepConfig: true })` with:
   - `GIT_ALLOW_PROTOCOL` always set, overwriting any inherited value (`gitEnvironment()` passes one through today), to `https:ssh`, plus `:file` when `local` (a workspace local or `file:` upstream), plus `:http:git` when `explicit`. This is the enforcement: per-protocol config such as `protocol.ext.allow=always` beats `protocol.allow`, but not this variable.
   - Defence-in-depth `-c` flags: `protocol.allow=never`, then `protocol.https.allow=always` and `protocol.ssh.allow=always`, plus `protocol.file.allow=always` when `local`, plus `protocol.http.allow=always` and `protocol.git.allow=always` when `explicit`.
   - Then `-c core.hooksPath=<null device>` (`/dev/null`, or `NUL` on Windows; check which one git for Windows accepts) and `-c submodule.recurse=false`.
   - Then `clone --quiet --no-recurse-submodules -- <upstream> <destination>`.
   - When `auto` (clone on open): `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `-c credential.interactive=false`, and stdin closed. Set `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` only when none of `GIT_SSH_COMMAND`, `GIT_SSH` and `git config core.sshCommand` is set (`GIT_SSH_COMMAND` would otherwise replace a user's `GIT_SSH` wrapper such as plink). An explicit clone keeps today's prompting.
-- [ ] 1.2 Route `cloneRepository`, and through it `setupRepositories`, through `hardenedClone` with `explicit: true` and `local` derived from the upstream kind: true for a local path or `file:` upstream registered by a workspace hub, false otherwise (the existing local-clone test near `repos.test.mjs:207` depends on it). Keep `DESTINATION_EXISTS`, `CLONE_FAILED` and the `cloneFailure` categories. On failure, remove a destination this call created.
-- [ ] 1.3 Add these tests to `test/e2e/repos.test.mjs`, configuring git through `GIT_CONFIG_GLOBAL` in the test environment:
+- [x] 1.2 Route `cloneRepository`, and through it `setupRepositories`, through `hardenedClone` with `explicit: true` and `local` derived from the upstream kind: true for a local path or `file:` upstream registered by a workspace hub, false otherwise (the existing local-clone test near `repos.test.mjs:207` depends on it). Keep `DESTINATION_EXISTS`, `CLONE_FAILED` and the `cloneFailure` categories. On failure, remove a destination this call created.
+- [x] 1.3 Add these tests to `test/e2e/repos.test.mjs`, configuring git through `GIT_CONFIG_GLOBAL` in the test environment:
   - *No hook runs during a clone*: `repos clone` and `repos setup --clone`, each with a global `init.templateDir` `post-checkout` hook and a global `core.hooksPath` hook writing markers.
   - *A rewrite to ext is refused*: `protocol.ext.allow=always` plus an `insteadOf` to `ext::`, and `protocol.foo.allow=always` plus an `insteadOf` to `foo::` with a `git-remote-foo` written by `fakeCli` on `PATH`, each with a marker. Also set an inherited `GIT_ALLOW_PROTOCOL=ext:foo:https` in the caller's environment, to prove it is overwritten.
   - *A rewrite to a local path is refused*
   - *Explicit clone keeps plaintext transports*
   - *Command-like resources never register*: `validate`, then `repos open` gives `UNKNOWN_REPOSITORY`, with a marker.
 
-  Rewrite the existing *Clone and record* test (`repos.test.mjs:1478`): it relies on an https→`file://` `insteadOf` plus `protocol.file.allow=always`, which *A rewrite to a local path is refused* now forbids. Keep what it proves (the user's config file applies; an inherited `GIT_DIR` and injected config are ignored), but register a workspace `file:///…/nowhere.git` upstream and rewrite that to the bare repository, so `:file` is allowed.
-- [ ] 1.4 In the help topic `skills/context-kit/references/repositories.md`, document that clones are hardened and that an `insteadOf` rewrite to a transport that isn't allowed fails, including an https upstream pointed at a local mirror, which no longer clones even with an explicit `repos clone`. Say the same in the release notes: it changes explicit clones, not only clone on open.
+  Rewrite the existing *Clone and record* test (`repos.test.mjs:1478`): it relies on an https→`file://` `insteadOf` plus `protocol.file.allow=always`, which *A rewrite to a local path is refused* now forbids. Keep what it proves (the user's config file applies; an inherited `GIT_DIR`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG` are ignored; `GIT_CONFIG_COUNT` applies like the global file but can't undo the `-c` pins), but register a workspace `file:///…/nowhere.git` upstream and rewrite that to the bare repository, so `:file` is allowed.
+- [x] 1.4 In the help topic `skills/context-kit/references/repositories.md`, document that clones are hardened and that an `insteadOf` rewrite to a transport that isn't allowed fails, including an https upstream pointed at a local mirror, which no longer clones even with an explicit `repos clone`. Say the same in the release notes: it changes explicit clones, not only clone on open. The release notes are written when the release is cut, so task 5.5 carries that note.
 
 ## 2. clone-on-open (depends on hardened-clone)
 
@@ -161,7 +161,7 @@ network-free:
   - `test/e2e/workspace.test.mjs` or `navigate.test.mjs`: *Hub with a title and keywords* and *Invalid hub names*
 
   Check that `Harness discovery checks` still finds `my-repos`.
-- [ ] 5.5 Update `docs/format.md` (the optional manifest fields, their character rule, and that cores older than this release reject a `hub.json` using them, so a teammate on an older core can't fetch such a mount: upgrade the core before adding them to a shared hub), the release notes for the release that ships this (`docs/release.md` flow), and the help topics `knowledge.md` and `addons-and-install.md` (the `my-hubs` skill).
+- [ ] 5.5 Update `docs/format.md` (the optional manifest fields, their character rule, and that cores older than this release reject a `hub.json` using them, so a teammate on an older core can't fetch such a mount: upgrade the core before adding them to a shared hub), the release notes for the release that ships this (`docs/release.md` flow), which also say that `repos clone` and `repos setup` now run a hardened clone: an `insteadOf` rewrite to a transport that isn't allowed fails, including an https upstream pointed at a local mirror, so this changes explicit clones, not only clone on open (task 1.4), and the help topics `knowledge.md` and `addons-and-install.md` (the `my-hubs` skill).
 
 ## 6. Before archive
 
