@@ -1,12 +1,10 @@
 # Context Kit
 
-Git-backed context and working methods for agents and people. A hub describes an
-area of activity, points to relevant resources, and explains how to work there.
-Each hub is an [Open Knowledge Format](https://github.com/GoogleCloudPlatform/open-knowledge-format)
-(OKF) v0.2 bundle, so other OKF tools can read it, and every document carries OKF
-provenance, trust and freshness signals.
-The same small format can describe personal projects or business domains spanning
-many repositories. Sharing a format does not imply sharing data or credentials.
+Working context usually ends up split between one machine's directories and each chat app's built-in memory. Keeping it in a Git repository you own lets every coding agent and chat client share it, organized by project and topic instead of by folder path or provider. Context Kit is one implementation of that pattern.
+
+From any directory, naming a registered project lets a coding agent find its local checkout, or clone it if it is missing, and start working. Over a remote MCP server, Claude, ChatGPT and Gemini read the same hubs for projects or general topics and capture notes back.
+
+Each hub is a folder of plain Markdown in the [Open Knowledge Format](https://github.com/GoogleCloudPlatform/open-knowledge-format) (OKF) v0.2, with provenance and freshness metadata so other OKF tools can read it. Context Kit ships a CLI and MCP server as one executable per platform for macOS, Linux and Windows. Optional addons supply working methods such as cross-repository OpenSpec specs, independent review, reflection, behavior maps and PR landing; the hubs themselves work without them. Sharing a format does not imply sharing data or credentials.
 
 ## Start here
 
@@ -178,7 +176,7 @@ checked. Each initialized client has a session, so captures name that client; se
 on `DELETE` or after `--session-idle` seconds (default 1800), and `--max-sessions`
 (default 16) bounds them, with 503 beyond. `GET /mcp` answers 405.
 
-To reach a workspace from ChatGPT or a Claude connector, put the HTTP server behind
+To reach a workspace from ChatGPT, Gemini or a Claude connector, put the HTTP server behind
 a Cloudflare Tunnel and the OAuth edge in `edge/cloudflare/`, a Cloudflare Worker
 that shows a consent page per client, signs you in with GitHub and admits only the
 GitHub user IDs you list. [Remote access](skills/context-kit/references/remote.md) (`help remote`) walks through it.
@@ -249,6 +247,3 @@ change in slices), `behavior-map` (drafting behavior maps) and `reflect` (three
 parallel reviewers turn a conversation's learnings into proposed edits on skills
 and hub knowledge, applied only after approval). Improve them with `reflect`
 itself.
-
-This is a local starting point. An OAuth edge for hosted MCP clients, Tailscale hosting, external service
-adapters, and interactive pages are future increments.

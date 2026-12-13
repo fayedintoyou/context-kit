@@ -18,7 +18,9 @@ Each step is its own OpenSpec change with linked end-to-end tests.
    `index.md`, append `log.md`, and lint for broken links, orphans and stale or
    unverified concepts.
 
-Also done: addons with an agent installer for Claude Code and Codex, the `reflect`
+Also done: remote MCP over HTTP behind an OAuth edge, so ChatGPT, Gemini and Claude on a
+phone or the web reach a workspace ([remote access](../skills/context-kit/references/remote.md)),
+addons with an agent installer for Claude Code and Codex, the `reflect`
 skill, canonical spec auditing and gardening (read-only signals plus reviewed
 maintenance changes), delivering changes in slices with derived progress and
 reconciliation ([delivery](delivery.md)), help through the core `context-kit` skill,
@@ -48,6 +50,5 @@ Agreed defaults, 2026-10-17:
 
 ## Later
 
-Remote MCP over HTTP with deliberate authentication, phone access, interactive
-pages, and adapters for external services. Live services stay authoritative for
-their own state.
+Tailscale hosting as an alternative to the Cloudflare Tunnel, interactive pages, and
+adapters for external services. Live services stay authoritative for their own state.

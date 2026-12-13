@@ -198,9 +198,9 @@ async function register(edge, { redirectUris = [REDIRECT], confidential = false 
       token_endpoint_auth_method: confidential ? 'client_secret_basic' : 'none', grant_types: ['authorization_code', 'refresh_token'] }) });
   return { status: response.status, client: await response.json() };
 }
-function authorizeUrl(edge, client, { pkce = 'S256', verifier = base64url(randomBytes(32)) } = {}) {
+function authorizeUrl(edge, client, { pkce = 'S256', verifier = base64url(randomBytes(32)), redirectUri = REDIRECT } = {}) {
   const url = new URL(`${edge}/authorize`);
-  url.search = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: REDIRECT,
+  url.search = new URLSearchParams({ response_type: 'code', client_id: client.client_id, redirect_uri: redirectUri,
     state: 'host-state', scope: 'mcp', resource: `${edge}/mcp` });
   if (pkce === 'S256') { url.searchParams.set('code_challenge', challengeOf(verifier)); url.searchParams.set('code_challenge_method', 'S256'); }
   if (pkce === 'plain') { url.searchParams.set('code_challenge', verifier); url.searchParams.set('code_challenge_method', 'plain'); }
@@ -280,6 +280,115 @@ test('registration with a redirect host off the allowlist fails', async () => {
   assert.equal(client.error, 'invalid_redirect_uri');
   const mixed = await register(edges.main, { redirectUris: [REDIRECT, 'https://attacker.example/callback'] });
   assert.equal(mixed.status, 400);
+});
+
+// spec: remote-access / Prefix entry matched exactly
+test('a prefix entry matches https, the exact host and one path segment, and nothing else', async t => {
+  await startEdge('prefix', { ORIGIN_URL: origin.url, ORIGIN_TOKEN, ALLOWED_REDIRECT_HOSTS: 'host.example/r/' });
+  const accepted = ['https://host.example/r/abc', 'https://HOST.EXAMPLE/r/abc'];
+  const refused = ['http://host.example/r/abc', 'https://host.example/x/abc', 'https://host.example/r/',
+    'https://host.example/r/abc/def', 'https://host.example/r/abc?x=1', 'https://host.example/r/..%2Fx',
+    'https://host.example/r/../x', 'https://host.example/r/%2e%2e/x', 'https://host.example/r\\abc',
+    'https://host.example/r/%5Cabc', 'https://user@host.example/r/abc', 'https://host.example./r/abc',
+    'https://host.example:8443/r/abc', 'https://sub.host.example/r/abc',
+    // Beyond the scenario: an empty query or fragment, whitespace and the segment's length limit.
+    'https://host.example/r/abc?', 'https://host.example/r/abc#', 'https://host.example/r/abc#frag',
+    ' https://host.example/r/abc', 'https://host.example/r/abc ', `https://host.example/r/${'a'.repeat(201)}`];
+  for (const uri of accepted) {
+    await t.test(`registers ${uri}`, async () => {
+      const { status, client } = await register(edges.prefix, { redirectUris: [uri] });
+      assert.equal(status, 201);
+      assert.ok(client.client_id);
+    });
+  }
+  // The OAuth library refuses remote http, userinfo and fragments itself, before the edge's own
+  // check runs, and names them invalid_client_metadata.
+  const library = uri => /^http:|^https:\/\/user@|#/.test(uri);
+  for (const uri of refused) {
+    await t.test(`refuses ${JSON.stringify(uri)}`, async () => {
+      const { status, client } = await register(edges.prefix, { redirectUris: [uri] });
+      assert.equal(status, 400);
+      assert.equal(client.error, library(uri) ? 'invalid_client_metadata' : 'invalid_redirect_uri');
+      assert.equal(client.client_id, undefined);
+    });
+  }
+  await t.test('registers a segment of 200 characters', async () => {
+    const { status } = await register(edges.prefix, { redirectUris: [`https://host.example/r/${'a'.repeat(200)}`] });
+    assert.equal(status, 201);
+  });
+  await t.test('one refused URI refuses the whole request', async () => {
+    const { status, client } = await register(edges.prefix, { redirectUris: ['https://host.example/r/abc', 'https://host.example/x/abc'] });
+    assert.equal(status, 400);
+    assert.equal(client.client_id, undefined);
+  });
+  await t.test('an entry for a host replaces the default hosts', async () => {
+    assert.equal((await register(edges.prefix, { redirectUris: [REDIRECT] })).status, 400);
+  });
+});
+
+// spec: remote-access / Wildcard configuration refused
+test('a wildcard in the redirect configuration is a misconfiguration, never a wildcard', async t => {
+  for (const [name, entry] of [['wildcard', '*.googleusercontent.com'], ['wildcard-path', 'oauth-redirect.googleusercontent.com/r/*'],
+    ['scheme', 'https://claude.ai'], ['no-slash-prefix', 'host.example/r']]) {
+    await t.test(`${entry} is refused`, async () => {
+      await startEdge(`bad-${name}`, { ORIGIN_URL: origin.url, ORIGIN_TOKEN, ALLOWED_REDIRECT_HOSTS: entry });
+      const response = await fetch(`${edges[`bad-${name}`]}/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Test Host', redirect_uris: ['https://evil.googleusercontent.com/r/x'],
+          token_endpoint_auth_method: 'none', grant_types: ['authorization_code'] }) });
+      const answer = await response.json();
+      assert.equal(response.status, 500);
+      assert.equal(answer.error.code, 'EDGE_MISCONFIGURED');
+      assert.match(answer.error.message, /ALLOWED_REDIRECT_HOSTS/);
+      assert.equal(answer.client_id, undefined);
+    });
+  }
+});
+
+const GEMINI_REDIRECTS = ['oauth-redirect', 'oauth-redirect-sandbox', 'oauth-redirect-test']
+  .flatMap(host => ['r', 'a'].map(kind => `https://${host}.googleusercontent.com/${kind}/user_bound_custom-mcp-1`));
+
+// spec: remote-access / Gemini registers its six redirects
+test('Gemini registers its six redirects and the consent page names where access goes', async () => {
+  const { status, client } = await register(edges.main, { redirectUris: GEMINI_REDIRECTS });
+  assert.equal(status, 201);
+  assert.deepEqual(client.redirect_uris, GEMINI_REDIRECTS);
+  const consent = await new Browser().fetch(authorizeUrl(edges.main, client, { redirectUri: GEMINI_REDIRECTS[0] }).url);
+  assert.equal(consent.status, 200);
+  const text = await html(consent);
+  assert.match(text, /Access will be sent to <strong>oauth-redirect\.googleusercontent\.com<\/strong>/);
+  assert.ok(handleOf(text));
+  // The existing hosts are unchanged.
+  for (const uri of ['https://chatgpt.com/connector/oauth/abc', 'https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback']) {
+    assert.equal((await register(edges.main, { redirectUris: [uri] })).status, 201, uri);
+  }
+});
+
+// spec: remote-access / Other Google-hosted pages refused
+test('other Google-hosted pages are refused and Client ID Metadata Documents stay off', async t => {
+  for (const uri of ['https://evil.googleusercontent.com/r/x', 'https://oauth-redirect.googleusercontent.com/other/x',
+    'https://googleusercontent.com/r/x', 'https://oauth-redirect.googleusercontent.com/r/x/y',
+    'https://oauth-redirect.googleusercontent.com/r/', 'https://oauth-redirect.googleusercontent.com/r',
+    'https://oauth-redirect-sandbox.googleusercontent.com./r/x', 'https://oauth-redirect-prod.googleusercontent.com/r/x']) {
+    await t.test(`refuses ${uri}`, async () => {
+      const { status, client } = await register(edges.main, { redirectUris: [uri] });
+      assert.equal(status, 400);
+      assert.equal(client.error, 'invalid_redirect_uri');
+    });
+  }
+  await t.test('the metadata does not advertise Client ID Metadata Documents', async () => {
+    const metadata = await (await fetch(`${edges.main}/.well-known/oauth-authorization-server`)).json();
+    assert.ok(!metadata.client_id_metadata_document_supported);
+  });
+  await t.test('a URL client_id is refused at /authorize', async () => {
+    const url = new URL(`${edges.main}/authorize`);
+    const verifier = base64url(randomBytes(32));
+    url.search = new URLSearchParams({ response_type: 'code', client_id: 'https://attacker.example/client.json', redirect_uri: 'https://attacker.example/cb',
+      state: 'host-state', scope: 'mcp', code_challenge: challengeOf(verifier), code_challenge_method: 'S256' });
+    const response = await new Browser().fetch(url.href);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('location'), null);
+    assert.doesNotMatch(await html(response), /name="handle"/);
+  });
 });
 
 // spec: remote-access / Consent shown first
