@@ -2,7 +2,18 @@
 // admits only allowlisted GitHub accounts and forwards /mcp to the workspace's HTTP origin.
 import { OAuthProvider, AuthorizationError, authorizationErrorRedirect } from '@cloudflare/workers-oauth-provider';
 
-const DEFAULT_REDIRECT_HOSTS = ['chatgpt.com', 'claude.ai', 'claude.com'];
+// A bare host matches by hostname. A `host/prefix/` entry matches one path segment under the prefix
+// on exactly that host. Google documents these six prefixes for the Gemini app's redirects.
+const DEFAULT_REDIRECT_HOSTS = [
+  'chatgpt.com', 'claude.ai', 'claude.com',
+  'oauth-redirect.googleusercontent.com/r/', 'oauth-redirect.googleusercontent.com/a/',
+  'oauth-redirect-sandbox.googleusercontent.com/r/', 'oauth-redirect-sandbox.googleusercontent.com/a/',
+  'oauth-redirect-test.googleusercontent.com/r/', 'oauth-redirect-test.googleusercontent.com/a/',
+];
+const REDIRECT_HOST = /^(?:\[[0-9a-f:]+\]|[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)$/;
+const REDIRECT_PREFIX = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/$/;
+const REDIRECT_SEGMENT = /^[A-Za-z0-9_-]{1,200}$/;
+const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
 const ORIGIN_TIMEOUT_MS = 30_000;
 const MAX_ORIGIN_RESPONSE = 4 * 1024 * 1024;
 const FORWARDED_REQUEST_HEADERS = ['content-type', 'accept', 'mcp-session-id', 'mcp-protocol-version'];
@@ -208,16 +219,51 @@ const forward = {
   },
 };
 
+// Parses ALLOWED_REDIRECT_HOSTS (or the default) into rules. `*`, a scheme, a port or a prefix that
+// doesn't end in `/` is a misconfiguration, never a wildcard.
+function redirectRules(env) {
+  const configured = list(env.ALLOWED_REDIRECT_HOSTS);
+  const rules = [];
+  for (const entry of configured.length ? configured : DEFAULT_REDIRECT_HOSTS) {
+    const slash = entry.indexOf('/');
+    const host = (slash < 0 ? entry : entry.slice(0, slash)).toLowerCase();
+    const prefix = slash < 0 ? undefined : entry.slice(slash + 1);
+    if (entry.includes('*') || !REDIRECT_HOST.test(host) || (prefix !== undefined && !REDIRECT_PREFIX.test(prefix))) {
+      return { problem: `ALLOWED_REDIRECT_HOSTS entry "${entry}" must be a bare host or host/prefix/, with no wildcard, scheme or port` };
+    }
+    rules.push({ host, prefix });
+  }
+  return { rules };
+}
+
+// A bare host matches the URI's hostname. A prefix entry matches https, no userinfo, the default
+// port, exactly the host, a path of the prefix plus one segment, and no query or fragment. The raw
+// URI must be exactly `https://` + host + that path, host case aside: the URL parser rewrites `\`,
+// `..`, `%2e%2e`, `%2e` in a host, a `:443` port and `https:/host` forms, which must be refused,
+// not normalized into a match.
+function redirectAllowed(uri, rules) {
+  const raw = String(uri);
+  let url;
+  try { url = new URL(raw); } catch { return false; }
+  return rules.some(({ host, prefix }) => {
+    if (url.hostname !== host) return false;
+    if (prefix === undefined) return true;
+    const head = 'https://'.length + host.length;
+    return url.protocol === 'https:' && !url.username && !url.password && url.port === ''
+      && PRINTABLE_ASCII.test(raw) && !/[?#]/.test(raw)
+      && raw.slice(0, head).toLowerCase() === `https://${host}` && raw.slice(head) === url.pathname
+      && url.pathname.startsWith(`/${prefix}`) && REDIRECT_SEGMENT.test(url.pathname.slice(prefix.length + 1));
+  });
+}
+
 // The OAuth resource is this Worker's own /mcp, which is only known from its configuration.
 // Providers are cached by every setting they capture, so a changed setting builds a new one
 // even in an isolate that survived the deployment.
 const providers = new Map();
-function provider(env) {
+function provider(env, rules) {
   const base = publicUrl(env);
-  const redirectHosts = list(env.ALLOWED_REDIRECT_HOSTS).length ? list(env.ALLOWED_REDIRECT_HOSTS) : DEFAULT_REDIRECT_HOSTS;
-  const key = JSON.stringify([base, redirectHosts]);
+  const key = JSON.stringify([base, rules]);
   if (!providers.has(key)) {
-    const hosts = new Set(redirectHosts.map(host => host.toLowerCase()));
     providers.set(key, new OAuthProvider({
       apiRoute: '/mcp',
       apiHandler: forward,
@@ -226,15 +272,15 @@ function provider(env) {
       tokenEndpoint: '/oauth/token',
       clientRegistrationEndpoint: '/oauth/register',
       scopesSupported: ['mcp'],
+      // Client ID Metadata Documents (clientIdMetadataDocumentEnabled) stay off: such a client never
+      // passes through clientRegistrationCallback, so it would bypass the redirect allowlist.
       resourceMetadata: { resource: `${base}/mcp`, authorization_servers: [base], resource_name: 'Context Kit workspace' },
       accessTokenTTL: 3600,
       refreshTokenTTL: 30 * 86400,
       refreshTokenIdleTTL: 7 * 86400,
       clientRegistrationCallback: ({ clientMetadata }) => {
         const uris = Array.isArray(clientMetadata.redirect_uris) ? clientMetadata.redirect_uris : [];
-        const allowed = uris.length > 0 && uris.every(uri => {
-          try { return hosts.has(new URL(String(uri)).hostname); } catch { return false; }
-        });
+        const allowed = uris.length > 0 && uris.every(uri => redirectAllowed(uri, rules));
         if (!allowed) return { code: 'invalid_redirect_uri', description: 'Redirect URIs must be on this server\'s allowed hosts', status: 400 };
       },
     }));
@@ -245,6 +291,8 @@ function provider(env) {
 export default {
   fetch(request, env, ctx) {
     if (!env.PUBLIC_URL) return jsonError(500, 'EDGE_MISCONFIGURED', 'PUBLIC_URL is not set');
-    return provider(env).fetch(request, env, ctx);
+    const { rules, problem } = redirectRules(env);
+    if (problem) return jsonError(500, 'EDGE_MISCONFIGURED', problem);
+    return provider(env, rules).fetch(request, env, ctx);
   },
 };

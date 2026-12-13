@@ -1,12 +1,12 @@
 # Remote access
 
 Use a workspace from MCP hosts that only connect to remote servers: a ChatGPT
-plugin, or a Claude custom connector (which Claude Code on the web, Desktop and
+plugin, Gemini, or a Claude custom connector (which Claude Code on the web, Desktop and
 phone also picks up). On your own machine, the stdio server that `agents install`
 registers is still the better connection.
 
 ```
-ChatGPT / Claude ──OAuth──▶ edge (Cloudflare Worker) ──origin token──▶ Cloudflare Tunnel ──▶ mcp --http (your machine)
+ChatGPT / Claude / Gemini ──OAuth──▶ edge (Cloudflare Worker) ──origin token──▶ Cloudflare Tunnel ──▶ mcp --http (your machine)
 ```
 
 - The **origin** is the workspace's MCP server over HTTP. It never runs without a
@@ -185,7 +185,18 @@ Copy the kit's `edge/cloudflare/wrangler.jsonc` into your workspace, for example
 - `routes`: `[{ "pattern": "context.example.com", "custom_domain": true }]`.
 - `vars`: `PUBLIC_URL` (`https://context.example.com`), `ALLOWED_GITHUB_IDS`,
   `ORIGIN_URL` (`https://context-origin.example.com`), `GITHUB_CLIENT_ID`.
-  `ALLOWED_REDIRECT_HOSTS` defaults to `chatgpt.com, claude.ai, claude.com`.
+  `ALLOWED_REDIRECT_HOSTS` is optional; see below.
+
+`ALLOWED_REDIRECT_HOSTS` lists where a registering host may send you back. Unset, it
+admits `chatgpt.com`, `claude.ai` and `claude.com`, and Google's redirects for Gemini:
+`oauth-redirect.googleusercontent.com`, `oauth-redirect-sandbox.googleusercontent.com`
+and `oauth-redirect-test.googleusercontent.com`, each under `/r/` and `/a/`. Setting it
+replaces that list. An entry is either a bare host, such as `claude.ai`, which matches
+that exact hostname, or `host/prefix/`, such as `oauth-redirect.googleusercontent.com/r/`,
+which matches an `https` URI on exactly that host whose path is the prefix plus one
+segment of letters, digits, `_` and `-` (up to 200 characters), with no port, userinfo,
+query or fragment. Subdomains and wildcards never match: an entry with `*`, a scheme
+or a prefix that doesn't end in `/` makes the edge answer `EDGE_MISCONFIGURED`.
 
 Instances don't install the edge's dependencies (they are the kit's development
 dependencies), so add them to your workspace at the versions in the kit's
@@ -233,8 +244,22 @@ plugin", then Connect.
 Metadata Document, which the edge doesn't support); no request headers. Connectors
 added here also appear in Claude Code.
 
+**Gemini**: add the edge's `https://context.example.com/mcp` as a remote MCP server
+in the Gemini app. Gemini registers itself dynamically and sends six redirect URIs in
+one registration, `https://oauth-redirect{,-sandbox,-test}.googleusercontent.com/{r,a}/<id>`;
+that is expected, and the edge's defaults admit exactly those prefixes. They come from
+Google's [OAuth 2.1 guide for connected apps](https://developers.google.com/connected-apps/mcp/oauth),
+which also says the Gemini app needs a registration endpoint and PKCE with `S256`, both of
+which the edge has. The consent page names `oauth-redirect.googleusercontent.com`.
+Google's relay can't tell your Gemini from anyone else's, so the consent page, PKCE and
+the GitHub allowlist are what protect the workspace, as they are for the other hosts.
+The edge doesn't serve Gemini Enterprise or Gemini Team, whose connector uses a fixed
+redirect and a client you enter by hand. The consumer app's registration has not yet been
+checked against a deployed edge; if it sends a redirect outside these prefixes, widen
+`ALLOWED_REDIRECT_HOSTS` with an exact `host/prefix/` entry, not a wildcard.
+
 Each host opens the consent page. Check it names the host and that access goes to
-its domain (`chatgpt.com`, `claude.ai`), click Allow once, and sign in with GitHub.
+its domain (`chatgpt.com`, `claude.ai`, `oauth-redirect.googleusercontent.com`), click Allow once, and sign in with GitHub.
 Then, in a new chat with the connector on, ask it to list your hubs: a returned
 list is the check, not a "Connected" badge. A good sign-in shows in
 `npx wrangler tail --config edge/wrangler.jsonc` as `/authorize`, then `/callback`,
@@ -246,10 +271,11 @@ list is the check, not a "Connected" badge. A good sign-in shows in
 |---|---|
 | `ORIGIN_UNREACHABLE` | The origin or `cloudflared` is not running, or the machine is asleep. |
 | `ORIGIN_UNREACHABLE`: "it refused the edge" | `ORIGIN_TOKEN` differs from the origin's token, or `--public-host` does not match the tunnel hostname. |
-| `EDGE_MISCONFIGURED` | `ORIGIN_URL` or `ORIGIN_TOKEN` is missing or invalid. |
+| `EDGE_MISCONFIGURED` | `ORIGIN_URL` or `ORIGIN_TOKEN` is missing or invalid, or an `ALLOWED_REDIRECT_HOSTS` entry has a `*`, a scheme or a prefix without a closing `/`. |
 | "Sign-in is not configured" | `ALLOWED_GITHUB_IDS` is empty. |
 | "Account not allowed" | You signed in to GitHub with an account whose ID is not listed. |
-| Registration fails with `invalid_redirect_uri` | The host's callback domain is not in `ALLOWED_REDIRECT_HOSTS`. |
+| Registration fails with `invalid_redirect_uri` | The host's callback domain is not in `ALLOWED_REDIRECT_HOSTS`, or its path is not exactly a listed prefix plus one segment. |
+| Gemini's registration fails with `invalid_redirect_uri` | `ALLOWED_REDIRECT_HOSTS` is set and lacks the Google prefixes. Add them back, or unset it. |
 | Connect spins and the tail shows no `/authorize` | The browser blocked the sign-in popup. Allow popups for the host's site and click Connect again. |
 | Allow fails, or a second click is refused | A consent page can be approved once. Start again from Connect. |
 | Sign-in fails at the token step | The host's Resource is not exactly `https://<edge>/mcp`. |

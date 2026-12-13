@@ -10,7 +10,11 @@
     "PUBLIC_URL": "http://127.0.0.1:8787",
     // Numeric GitHub user IDs allowed to sign in, comma separated. Empty refuses everyone.
     "ALLOWED_GITHUB_IDS": "",
-    // Hosts a dynamically registered client may redirect to; empty means chatgpt.com, claude.ai, claude.com.
+    // Redirects a dynamically registered client may use, comma separated; empty means chatgpt.com, claude.ai,
+    // claude.com and Google's Gemini redirects (oauth-redirect, oauth-redirect-sandbox and oauth-redirect-test
+    // .googleusercontent.com, each under /r/ and /a/). An entry is a bare host (exact hostname) or host/prefix/
+    // (https, that host, the prefix and one path segment). Wildcards are refused as EDGE_MISCONFIGURED.
+    // Setting it replaces the defaults.
     "ALLOWED_REDIRECT_HOSTS": "",
     // The workspace origin reached through Cloudflare Tunnel, e.g. https://origin.example.com
     "ORIGIN_URL": "",

@@ -120,25 +120,25 @@ network-free:
 
 ## 4. gemini-redirects
 
-- [ ] 4.1 In `edge/cloudflare/src/index.mjs`:
+- [x] 4.1 In `edge/cloudflare/src/index.mjs`:
   - Parse each `ALLOWED_REDIRECT_HOSTS` entry as a bare host or `host/prefix/`. An entry with `*`, a scheme, or a prefix not ending in `/` makes the edge answer `EDGE_MISCONFIGURED`.
-  - Match a prefix entry per design Decision 8: `https:`, no username or password, default port, parsed hostname exactly the host, parsed pathname exactly `/prefix/<segment>` with `<segment>` 1–200 characters of `[A-Za-z0-9_-]`, empty search and hash, and the raw URI containing that pathname literally. That catches `\`, `..` and `%2e%2e`, which WHATWG parsing rewrites.
+  - Match a prefix entry per design Decision 8: `https:`, no username or password, default port, parsed hostname exactly the host, parsed pathname exactly `/prefix/<segment>` with `<segment>` 1–200 characters of `[A-Za-z0-9_-]`, empty search and hash, and the raw URI exactly `https://` plus the host (any case) plus that pathname. That catches `\`, `..`, `.` segments, `%2e` in the host, `:443` and `https:host` forms, which WHATWG parsing rewrites.
   - Extend `DEFAULT_REDIRECT_HOSTS` with the six Google prefixes.
   - Keep the provider cache keyed by the parsed entries.
   - Never set `clientIdMetadataDocumentEnabled`.
-- [ ] 4.2 Tests in `test/e2e/edge.test.mjs`:
+- [x] 4.2 Tests in `test/e2e/edge.test.mjs`:
   - *Prefix entry matched exactly*: every listed URI, on an edge started with that variable
   - *Wildcard configuration refused*
   - *Gemini registers its six redirects*, including the consent page
   - *Other Google-hosted pages refused*: also assert the authorization server metadata doesn't advertise Client ID Metadata Documents, and that `/authorize` with an `https://` URL as `client_id` is refused
 
   Keep *Unlisted redirect host* passing.
-- [ ] 4.3 Update the docs:
+- [x] 4.3 Update the docs:
   - `skills/context-kit/references/remote.md`: name Gemini alongside ChatGPT and Claude, give the new default and the entry forms, and add a **Gemini** connection section that says the redirect prefixes come from Google's guide and that the six-URI registration is expected. Add a troubleshooting row: `invalid_redirect_uri` from Gemini means the Google prefixes are missing from an override.
   - `edge/cloudflare/wrangler.jsonc` comment.
-- [ ] 4.4 Fix the stale docs (gap 5):
-  - Replace the last line of `README.md`, which calls the OAuth edge a "future increment", with a plain statement that remote MCP access through the OAuth edge is available (link `remote` help), keeping Tailscale hosting, external service adapters and interactive pages as later. No other README edits; the opening is being redrafted separately.
-  - In `docs/next.md`, move remote MCP and phone access from "Later" to done.
+- [x] 4.4 Fix the stale docs (gap 5):
+  - `README.md`: replace everything between `# Context Kit` and `## Start here` with the redrafted opening, delete the closing paragraph that calls the OAuth edge a "future increment" (the remote section covers remote access), and name Gemini alongside ChatGPT and Claude where it describes reaching a workspace from a hosted client.
+  - In `docs/next.md`, move remote MCP and phone access from "Later" to done, keeping Tailscale hosting, interactive pages and external service adapters as later.
 
 ## 5. topic-routing
 

@@ -9,7 +9,7 @@ The edge SHALL refuse dynamic client registration unless every redirect URI matc
 
 #### Scenario: Prefix entry matched exactly
 - **WHEN** `ALLOWED_REDIRECT_HOSTS` is `host.example/r/` and clients register with `https://host.example/r/abc`, `https://HOST.EXAMPLE/r/abc`, then `http://host.example/r/abc`, `https://host.example/x/abc`, `https://host.example/r/`, `https://host.example/r/abc/def`, `https://host.example/r/abc?x=1`, `https://host.example/r/..%2Fx`, `https://host.example/r/../x`, `https://host.example/r/%2e%2e/x`, `https://host.example/r\abc`, `https://host.example/r/%5Cabc`, `https://user@host.example/r/abc`, `https://host.example./r/abc`, `https://host.example:8443/r/abc` and `https://sub.host.example/r/abc`
-- **THEN** only the first two register and every other fails with `invalid_redirect_uri`
+- **THEN** only the first two register, and every other fails at registration with status 400 and no client stored, with `invalid_redirect_uri` or the OAuth library's `invalid_client_metadata`
 
 #### Scenario: Wildcard configuration refused
 - **WHEN** `ALLOWED_REDIRECT_HOSTS` contains `*.googleusercontent.com` and a client registers
