@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, writeFile, rm, realpath, symlink, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink, readdir } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,7 +55,7 @@ async function fixture(t) {
 // spec: progressive-disclosure / Unknown or escaping directory
 test('browse lists concepts progressively', async t => {
   const { base, hub, cli } = await fixture(t);
-  const root = await cli('browse', 'personal/main');
+  const root = await cli('browse', 'personal/main', '--no-inbox');
   assert.equal(root.code, 0, JSON.stringify(root.error));
   assert.match(root.json.index, /^# Personal context/);
   assert.equal(root.json.indexTruncated, false);
@@ -133,31 +133,144 @@ test('read a concept and follow its links', async t => {
   }
 });
 
-// spec: progressive-disclosure / Inbox requested
-test('inbox notes stay opt-in for browse, read and search', async t => {
-  const { cli } = await fixture(t);
+// spec: progressive-disclosure / Inbox by default
+test('a workspace hub\'s inbox notes are listed, readable and found with no inbox option, marked unreviewed, over CLI and MCP', async t => {
+  const { cli, mcp } = await fixture(t);
+  const client = await mcp();
+  const call = async (name, args) => (await client.callTool({ name, arguments: args })).structuredContent;
+
   const root = await cli('browse', 'personal/main');
-  assert.ok(!root.json.directories.some(entry => entry.id === 'inbox'));
-  assert.equal((await cli('browse', 'personal/main', 'inbox')).error.code, 'UNKNOWN_PATH');
-  assert.equal((await cli('search', 'walrus')).json.results.length, 0);
+  assert.deepEqual(root.json.directories.find(entry => entry.id === 'inbox'), { id: 'inbox', concepts: 1, title: null, inbox: true, reviewed: false });
+  const browsed = await cli('browse', 'personal/main', 'inbox');
+  assert.equal(browsed.json.concepts.length, 1);
+  const [note] = browsed.json.concepts;
+  assert.deepEqual([note.inbox, note.reviewed, note.curated, note.type, note.status], [true, false, false, 'Note', 'draft']);
+  const read = await cli('read', 'personal/main', note.id);
+  assert.deepEqual([read.json.inbox, read.json.reviewed], [true, false]);
+  assert.match(read.json.content, /Remember the walrus\./);
+  const found = await cli('search', 'walrus');
+  assert.deepEqual(found.json.results.map(({ id, inbox, reviewed }) => ({ id, inbox, reviewed })), [{ id: note.id, inbox: true, reviewed: false }]);
+
+  // Curated concepts carry no reviewed field, in any of the three results.
+  const curated = (await cli('browse', 'personal/main', '--no-inbox')).json.concepts[0];
+  assert.equal(curated.reviewed, undefined);
+  assert.equal((await cli('read', 'personal/main', 'README')).json.reviewed, undefined);
+  assert.equal((await cli('search', 'Personal context')).json.results.find(result => !result.inbox).reviewed, undefined);
+
+  // The same results over MCP.
+  assert.deepEqual(await call('browse_hub', { id: 'personal/main' }), root.json);
+  assert.deepEqual(await call('browse_hub', { id: 'personal/main', path: 'inbox' }), browsed.json);
+  assert.deepEqual(await call('read_concept', { id: 'personal/main', concept: note.id }), read.json);
+  assert.deepEqual(await call('search_context', { query: 'walrus' }), found.json);
+});
+
+// spec: progressive-disclosure / Inbox requested
+test('opting out hides the inbox, and requesting it lists, reads and finds its notes', async t => {
+  const { cli, mcp } = await fixture(t);
+  const client = await mcp();
+  const out = await cli('browse', 'personal/main', '--no-inbox');
+  assert.ok(!out.json.directories.some(entry => entry.id === 'inbox'));
+  assert.equal((await cli('browse', 'personal/main', 'inbox', '--no-inbox')).error.code, 'UNKNOWN_PATH');
+  assert.equal((await cli('search', 'walrus', '--no-inbox')).json.results.length, 0);
+  const id = (await cli('browse', 'personal/main', 'inbox')).json.concepts[0].id;
+  const hidden = await cli('read', 'personal/main', id, '--no-inbox');
+  assert.equal(hidden.error.code, 'UNKNOWN_CONCEPT');
+  assert.match(hidden.error.message, /request the inbox \(--inbox\)/);
+  assert.match((await cli('browse', 'personal/main', 'inbox', '--no-inbox')).error.message, /request the inbox \(--inbox\)/);
+  // includeInbox false over MCP is the same.
+  assert.equal((await client.callTool({ name: 'search_context', arguments: { query: 'walrus', includeInbox: false } })).structuredContent.results.length, 0);
+  const refused = await client.callTool({ name: 'read_concept', arguments: { id: 'personal/main', concept: id, includeInbox: false } });
+  assert.equal(refused.isError, true);
+  assert.match(JSON.parse(refused.content[0].text).error.message, /request the inbox \(includeInbox true\)/);
 
   const withInbox = await cli('browse', 'personal/main', 'inbox', '--inbox');
   assert.equal(withInbox.json.concepts.length, 1);
   const [note] = withInbox.json.concepts;
-  assert.equal(note.inbox, true);
-  assert.equal(note.curated, false);
-  assert.equal(note.type, 'Note');
-  assert.equal(note.status, 'draft');
-  assert.equal((await cli('read', 'personal/main', note.id)).error.code, 'UNKNOWN_CONCEPT');
+  assert.deepEqual([note.id, note.inbox, note.reviewed, note.curated, note.type, note.status], [id, true, false, false, 'Note', 'draft']);
   const read = await cli('read', 'personal/main', note.id, '--inbox');
-  assert.equal(read.json.inbox, true);
+  assert.deepEqual([read.json.inbox, read.json.reviewed], [true, false]);
   assert.match(read.json.content, /Remember the walrus\./);
   const rootWithInbox = await cli('browse', 'personal/main', '--inbox');
-  assert.deepEqual(rootWithInbox.json.directories.find(entry => entry.id === 'inbox'),
-    { id: 'inbox', concepts: 1, title: null, inbox: true });
+  assert.deepEqual(rootWithInbox.json.directories.find(entry => entry.id === 'inbox'), { id: 'inbox', concepts: 1, title: null, inbox: true, reviewed: false });
   const found = await cli('search', 'walrus', '--inbox');
   assert.equal(found.json.results[0].id, note.id);
-  assert.equal(found.json.results[0].inbox, true);
+  assert.deepEqual([found.json.results[0].inbox, found.json.results[0].reviewed], [true, false]);
+});
+
+// spec: progressive-disclosure / Malformed inbox does not break default reads
+// spec: progressive-disclosure / Symlinked inbox is skipped whole
+test('a stray file is skipped by name and the notes stay; a symlinked inbox is skipped whole; a requested inbox still fails', async t => {
+  const { base, workspace, hub, cli, mcp } = await fixture(t);
+  const client = await mcp();
+  // The fixture's inbox holds one captured note; Finder adds a .DS_Store beside it.
+  await writeFile(join(hub, 'inbox/.DS_Store'), 'Finder junk');
+  const stray = 'personal/main: inbox entry skipped: .DS_Store is not an inbox note';
+  for (const [name, args, via] of [['search_context', { query: 'walrus' }, ['search', 'walrus']],
+    ['browse_hub', { id: 'personal/main' }, ['browse', 'personal/main']], ['get_context', { id: 'personal/main' }, ['context', 'personal/main']]]) {
+    const result = await cli(...via);
+    assert.equal(result.code, 0, `${via[0]}: ${JSON.stringify(result.error)}`);
+    assert.ok(result.json.warnings.some(warning => warning === stray), via[0]);
+    assert.deepEqual(await client.callTool({ name, arguments: args }).then(call => call.structuredContent), result.json, name);
+  }
+  // The valid note is kept: found, listed in its inbox directory, and in the context's inbox block.
+  assert.equal((await cli('search', 'walrus')).json.results.length, 1);
+  assert.deepEqual((await cli('browse', 'personal/main')).json.directories.find(entry => entry.id === 'inbox')?.concepts, 1);
+  assert.equal((await cli('browse', 'personal/main', 'inbox')).json.concepts.length, 1);
+  const context = await cli('context', 'personal/main');
+  assert.deepEqual(context.json.documents.map(document => document.path), ['README.md']);
+  assert.equal(context.json.inbox.notes.length, 1);
+  assert.match(context.json.inbox.notes[0].content, /Remember the walrus\./);
+  assert.ok((await cli('search', 'Personal context')).json.results.some(result => result.id === 'README'));
+  // The warning shows where the inbox shows, the hub root and the inbox, and not on every browse.
+  assert.ok((await cli('browse', 'personal/main', 'inbox')).json.warnings.includes(stray));
+  assert.ok(!(await cli('browse', 'personal/main', 'playbooks')).json.warnings.includes(stray));
+  // Asked for by name, the inbox keeps its hard error, and validate still fails.
+  assert.equal((await cli('search', 'walrus', '--inbox')).error.code, 'INVALID_INBOX');
+  assert.equal((await cli('context', 'personal/main', '--inbox')).error.code, 'INVALID_INBOX');
+  assert.notEqual((await cli('validate')).code, 0);
+
+  // A symlinked inbox is skipped whole, with a warning, and capture still refuses it.
+  await rm(join(hub, 'inbox'), { recursive: true });
+  const outside = join(base, 'outside');
+  await mkdir(outside);
+  await symlink(outside, join(hub, 'inbox'));
+  for (const via of [['search', 'Personal context'], ['browse', 'personal/main'], ['context', 'personal/main']]) {
+    const result = await cli(...via);
+    assert.equal(result.code, 0, `${via[0]}: ${JSON.stringify(result.error)}`);
+    assert.ok(result.json.warnings.some(warning => warning.startsWith('personal/main: inbox skipped:')), via[0]);
+  }
+  assert.deepEqual((await cli('context', 'personal/main')).json.inbox.notes, []);
+  assert.equal((await cli('context', 'personal/main', '--inbox')).error.code, 'PATH_ESCAPE');
+  const captured = await exec('sh', ['-c', `printf 'Escape.' | ${installedCommand('hub').map(word => `"${word}"`).join(' ')} --root "${workspace}" capture personal/main Escape`], {}).catch(error => error);
+  assert.equal(JSON.parse(captured.stderr).error.code, 'PATH_ESCAPE');
+  assert.deepEqual(await readdir(outside), []);
+});
+
+// spec: progressive-disclosure / Notes do not crowd out concepts
+test('a hub\'s matching inbox notes come after every hub\'s matching concepts within the result limit', async t => {
+  const { hub, workspace, cli } = await fixture(t);
+  for (let i = 0; i < 60; i++) {
+    const name = `${1700000000000 + i}-00000000-0000-4000-8000-${String(i).padStart(12, '0')}.md`;
+    await writeFile(join(hub, 'inbox', name), concept('Note', `Egret sighting ${i}`, 'A bird note.', `# Egret ${i}\n\nAn egret stood in the shallows.`));
+  }
+  // A second workspace hub, sorted after the first, holds one non-curated concept with the word.
+  const other = join(workspace, 'hubs/team');
+  await mkdir(join(other, 'notes'), { recursive: true });
+  await writeFile(join(other, 'hub.json'), JSON.stringify({ version: 1, id: 'team/birds', description: 'Birds.', documents: ['README.md'], skills: [], links: [] }));
+  await writeFile(join(other, 'README.md'), concept('Guide', 'Birds', 'Birds.', '# Birds'));
+  await writeFile(join(other, 'notes/egret.md'), concept('Note', 'Egret', 'The egret.', 'The egret hunts at dusk.'));
+  const found = await cli('search', 'egret');
+  assert.equal(found.code, 0, JSON.stringify(found.error));
+  assert.equal(found.json.results.length, 50);
+  assert.equal(found.json.truncated, true);
+  // The concept matches on its title, description and body lines, ahead of every inbox match.
+  const firstNote = found.json.results.findIndex(result => result.inbox);
+  assert.equal(firstNote, 3);
+  assert.ok(found.json.results.slice(0, firstNote).every(result => result.hub === 'team/birds' && result.id === 'notes/egret' && !result.inbox));
+  assert.ok(found.json.results.slice(firstNote).every(result => result.hub === 'personal/main' && result.inbox && result.reviewed === false));
+  // Requested by name, the same order holds.
+  const requested = await cli('search', 'egret', '--inbox');
+  assert.deepEqual(requested.json.results.map(result => result.id), found.json.results.map(result => result.id));
 });
 
 // spec: progressive-disclosure / Find what browse shows
@@ -377,4 +490,134 @@ test('an outside link resolves in another mount of the same source repository th
   // Workspace concepts' links beyond the hub stay outside: only mounted links are resolved in a source.
   await writeFile(join(workspace, 'hubs/personal/up.md'), concept('Guide', 'Up', 'Up.', '[deploy](../../../platform/deploy.md)'));
   assert.deepEqual((await cli('read', 'personal/main', 'up')).json.links.map(link => link.kind), ['outside']);
+});
+
+const noteName = (i, stamp = 1700000000000) => `${stamp + i}-00000000-0000-4000-8000-${String(i).padStart(12, '0')}.md`;
+const capturedNote = (title, body, by = 'human:mira') => `---\ntype: Note\ntitle: ${title}\nstatus: draft\ngenerated:\n  by: ${by}\n  at: 2026-11-02T08:30:00Z\n---\n\n# ${title}\n\n${body}\n`;
+
+// spec: context-workspaces / Default inbox budget
+test('a default context read holds the newest whole notes within 16 KiB and says how to reach the rest', async t => {
+  const { hub, cli, mcp } = await fixture(t);
+  const inbox = join(hub, 'inbox');
+  await rm(inbox, { recursive: true });
+  await mkdir(inbox);
+  // 20 notes of about 10 KiB each, oldest first, so the newest is the last written.
+  for (let i = 0; i < 20; i++) await writeFile(join(inbox, noteName(i)), capturedNote(`Survey ${i}`, `Marker ${i}. ${'Quokka habitat measurements. '.repeat(340)}`));
+  const newest = `inbox/${noteName(19)}`;
+
+  const byDefault = await cli('context', 'personal/main');
+  assert.equal(byDefault.code, 0, JSON.stringify(byDefault.error));
+  const block = byDefault.json.inbox;
+  assert.equal(block.status, 'unreviewed');
+  assert.equal(block.total, 20);
+  assert.equal(block.truncated, true);
+  assert.deepEqual(block.next, { tool: 'browse_hub', hub: 'personal/main', path: 'inbox' });
+  // One note fits whole; each of the others is a stub in its place, newest first, so none is hidden.
+  assert.equal(block.notes.length, 20);
+  assert.deepEqual(block.notes.map(note => note.path), Array.from({ length: 20 }, (_, i) => `inbox/${noteName(19 - i)}`));
+  assert.deepEqual(block.notes.filter(note => note.content !== undefined).map(note => note.path), [newest]);
+  const [stub] = block.notes.filter(note => note.omitted);
+  assert.deepEqual([stub.omitted, stub.content, stub.bytes > 9000, stub.generatedBy, stub.ref], ['too large for the default read', undefined, true, 'human:mira', `personal/main:/${stub.path.slice(0, -3)}`]);
+  assert.deepEqual([block.notes[0].generatedBy, block.notes[0].capturedAt], ['human:mira', '2026-11-02T08:30:00Z']);
+  assert.match(block.notes[0].content, /Marker 19\./);
+  assert.ok(block.notes.reduce((sum, note) => sum + Buffer.byteLength(note.content ?? ''), 0) <= 16 * 1024);
+  // Whole notes only: the second note would make 20 KiB, so it is a stub and none is cut.
+  assert.equal(block.notes[0].content, await readFile(join(inbox, noteName(19)), 'utf8'));
+  // The rest is reachable through the named tool.
+  const browsed = await cli('browse', block.next.hub, block.next.path);
+  assert.equal(browsed.json.concepts.length, 20);
+
+  const requested = await cli('context', 'personal/main', '--inbox');
+  const { notes } = requested.json.inbox;
+  assert.ok(notes.length > 1, `${notes.length} notes`);
+  assert.ok(notes.length <= 20);
+  assert.equal(notes[0].path, newest);
+  assert.deepEqual([notes[0].generatedBy, notes[0].capturedAt], ['human:mira', '2026-11-02T08:30:00Z']);
+  assert.equal(requested.json.inbox.total, 20);
+  assert.equal(requested.json.inbox.next, undefined);
+  // Still bounded by the 128 KiB output limit, not by 20 notes.
+  assert.ok(notes.length < 20);
+  assert.ok(notes.reduce((sum, note) => sum + Buffer.byteLength(note.content), 0) <= 128 * 1024);
+  assert.ok(notes.every(note => note.omitted === undefined));
+  const client = await mcp();
+  assert.deepEqual((await client.callTool({ name: 'get_context', arguments: { id: 'personal/main' } })).structuredContent, byDefault.json);
+
+  // At most 20 notes however small: 25 newer short notes leave the 20 newest, and a next.
+  for (let i = 0; i < 25; i++) await writeFile(join(inbox, noteName(i, 1800000000000)), capturedNote(`Tick ${i}`, `Short ${i}.`));
+  const crowded = (await cli('context', 'personal/main')).json.inbox;
+  assert.equal(crowded.notes.length, 20);
+  assert.equal(crowded.total, 45);
+  assert.equal(crowded.truncated, true);
+  assert.equal(crowded.next.path, 'inbox');
+  assert.equal(crowded.notes[0].path, `inbox/${noteName(24, 1800000000000)}`);
+});
+
+// spec: context-workspaces / Default inbox budget
+// spec: context-workspaces / Long note does not hide older notes
+test('a long note in a default read becomes a stub and never hides the older notes', async t => {
+  const { hub, cli, mcp } = await fixture(t);
+  const inbox = join(hub, 'inbox');
+  await rm(inbox, { recursive: true });
+  await mkdir(inbox);
+  // Two short notes, then a 24 KiB one captured after them.
+  await writeFile(join(inbox, noteName(1)), capturedNote('Gauge reading', 'Weir gauge read 1.2 m.'));
+  await writeFile(join(inbox, noteName(2)), capturedNote('Nest check', 'Two nests on the south bank.'));
+  const long = capturedNote('Field log', `Marker long. ${'Reed bed observations. '.repeat(1100)}`);
+  assert.ok(Buffer.byteLength(long) > 24 * 1024);
+  await writeFile(join(inbox, noteName(3)), long);
+
+  const { notes, truncated, total, next } = (await cli('context', 'personal/main')).json.inbox;
+  assert.deepEqual(notes.map(note => note.path), [3, 2, 1].map(i => `inbox/${noteName(i)}`));
+  assert.deepEqual([total, truncated, next.path], [3, true, 'inbox']);
+  assert.match(notes[1].content, /Two nests on the south bank\./);
+  assert.match(notes[2].content, /Weir gauge read 1\.2 m\./);
+  assert.deepEqual(notes[0], { path: `inbox/${noteName(3)}`, ref: `personal/main:/inbox/${noteName(3).slice(0, -3)}`,
+    okf: notes[0].okf, generatedBy: 'human:mira', capturedAt: '2026-11-02T08:30:00Z', bytes: Buffer.byteLength(long), omitted: 'too large for the default read' });
+  assert.equal(notes[0].okf.title, 'Field log');
+  // The stub's ref reads the whole note, by default and over MCP.
+  const read = await cli('read', notes[0].ref);
+  assert.equal(read.json.content.length > 24 * 1024 - 400, true);
+  assert.match(read.json.content, /Marker long\./);
+  const client = await mcp();
+  assert.equal((await client.callTool({ name: 'read_concept', arguments: { concept: notes[0].ref } })).structuredContent.content, read.json.content);
+  // Asked for by name, the same note is returned whole, as before.
+  const requested = (await cli('context', 'personal/main', '--inbox')).json.inbox.notes;
+  assert.deepEqual(requested.map(note => note.omitted), [undefined, undefined, undefined]);
+  assert.equal(requested[0].content, long);
+});
+
+// spec: progressive-disclosure / Mounted inbox stays opt-in
+// spec: context-workspaces / Explicit inbox request unchanged
+test('a mounted hub\'s inbox notes appear only when requested, and an explicit request is unchanged', async t => {
+  const { cli, repository, mcp } = await mountFixture(t);
+  const source = await repository('shared-context', hubFiles('team/data', { [`inbox/${noteName(1)}`]: capturedNote('Pelican tally', 'Forty pelicans on the weir.', 'human:ana') }));
+  assert.equal((await cli('mounts', 'add', 'shared', source)).code, 0);
+  const call = await mcp();
+  const ids = results => results.map(result => result.id);
+  const noteId = `inbox/${noteName(1).slice(0, -3)}`;
+
+  // No inbox option: the mount's note is not found, not listed, and not in its context.
+  assert.deepEqual((await cli('search', 'pelicans')).json.results, []);
+  assert.ok(!(await cli('browse', 'shared')).json.directories.some(entry => entry.id === 'inbox'));
+  assert.equal((await cli('browse', 'shared', 'inbox')).error.code, 'UNKNOWN_PATH');
+  assert.equal((await cli('read', 'shared', noteId)).error.code, 'UNKNOWN_CONCEPT');
+  assert.equal((await cli('context', 'shared')).json.inbox, undefined);
+  assert.deepEqual((await call('search_context', { query: 'pelicans' })).json.results, []);
+  assert.equal((await call('get_context', { id: 'shared' })).json.inbox, undefined);
+  // Opted out is the same.
+  assert.deepEqual((await cli('search', 'pelicans', '--no-inbox')).json.results, []);
+
+  // Requested: found and listed, marked inbox and unreviewed, and the context has its inbox block.
+  const found = await cli('search', 'pelicans', '--inbox');
+  assert.deepEqual(found.json.results.map(({ hub, id, inbox, reviewed }) => ({ hub, id, inbox, reviewed })), [{ hub: 'shared', id: noteId, inbox: true, reviewed: false }]);
+  const browsed = await cli('browse', 'shared', 'inbox', '--inbox');
+  assert.deepEqual(browsed.json.concepts.map(({ id, inbox, reviewed }) => ({ id, inbox, reviewed })), [{ id: noteId, inbox: true, reviewed: false }]);
+  const context = await cli('context', 'shared', '--inbox');
+  assert.deepEqual(context.json.inbox.notes.map(note => [note.path, note.generatedBy, note.capturedAt]), [[`inbox/${noteName(1)}`, 'human:ana', '2026-11-02T08:30:00Z']]);
+  assert.equal(context.json.inbox.status, 'unreviewed');
+  assert.equal(context.json.inbox.next, undefined);
+  assert.deepEqual(ids((await call('search_context', { query: 'pelicans', includeInbox: true })).json.results), [noteId]);
+  assert.deepEqual((await call('get_context', { id: 'shared', includeInbox: true })).json, context.json);
+  // The workspace's own hub is unaffected by the mount either way.
+  assert.ok((await cli('search', 'Personal context')).json.results.every(result => result.hub === 'personal/main'));
 });

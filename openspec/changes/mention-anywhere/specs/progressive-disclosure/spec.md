@@ -6,7 +6,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Inbox included and marked
-Browse, read and search SHALL include a workspace hub's inbox notes unless the caller opts out (`includeInbox: false`, `--no-inbox`), and a mounted hub's only when the caller requests the inbox (`includeInbox: true`, `--inbox`). Every included inbox note SHALL be marked `inbox: true` and `reviewed: false`. A workspace inbox that is not a real directory of notes SHALL be skipped with a warning unless the inbox was requested.
+Browse, read and search SHALL include a workspace hub's inbox notes unless the caller opts out (`includeInbox: false`, `--no-inbox`), and a mounted hub's only on request (`includeInbox: true`, `--inbox`). Every included inbox note SHALL be marked `inbox: true` and `reviewed: false`. Unless requested, a stray non-note entry in a workspace inbox SHALL be skipped with a warning naming it, and an inbox that is not a real directory skipped whole with a warning.
 
 #### Scenario: Inbox by default
 - **WHEN** a workspace hub has a captured note and a caller browses, reads and searches with no inbox option, over the CLI and over MCP
@@ -21,8 +21,12 @@ Browse, read and search SHALL include a workspace hub's inbox notes unless the c
 - **THEN** the note is absent at first, then found and listed, marked `inbox: true` and `reviewed: false`
 
 #### Scenario: Malformed inbox does not break default reads
-- **WHEN** a workspace hub's inbox holds a `.DS_Store` file and a caller searches, browses the hub and retrieves its context with no inbox option, then searches with the inbox requested
-- **THEN** the first three succeed with the hub's concepts and a warning naming the hub's inbox, and the requested search fails with `INVALID_INBOX`
+- **WHEN** a workspace hub's inbox holds a note and a `.DS_Store` file, and a caller searches, browses the hub and retrieves its context with no inbox option, then searches with the inbox requested
+- **THEN** the first three succeed with the hub's concepts and the note, and a warning naming `.DS_Store`, and the requested search fails with `INVALID_INBOX`
+
+#### Scenario: Symlinked inbox is skipped whole
+- **WHEN** a workspace hub's inbox is a symlink and a caller searches, browses the hub and retrieves its context with no inbox option, then retrieves it with the inbox requested
+- **THEN** the first three succeed with the hub's concepts, no notes and a warning naming the hub's inbox, and the requested read fails with `PATH_ESCAPE`
 
 ## ADDED Requirements
 

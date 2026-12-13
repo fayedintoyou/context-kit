@@ -37,5 +37,9 @@ or as `concept` to `read_concept` with `id` omitted; a hub that disagrees with
 the reference is `INVALID_INPUT`. Mounted hubs (see `help mounts`) read exactly
 like the workspace's own, under their mount name.
 
-Captured inbox notes are hidden unless you pass `--inbox` (`includeInbox: true`
-over MCP), and are marked `inbox: true` when shown.
+Captured inbox notes of the workspace's own hubs are included by default, after the
+curated concepts, and each is marked `inbox: true` and `reviewed: false` (curated
+concepts carry no `reviewed` field). Pass `--no-inbox` (`includeInbox: false` over MCP)
+to leave them out. A mounted hub's inbox notes stay hidden unless you pass `--inbox`
+(`includeInbox: true`), which also reads every hub's inbox with the larger output
+bound. See `help capturing` for the budgets.
