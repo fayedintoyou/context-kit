@@ -26,8 +26,8 @@ network-free:
   - *Explicit clone keeps plaintext transports*
   - *Command-like resources never register*: `validate`, then `repos open` gives `UNKNOWN_REPOSITORY`, with a marker.
 
-  Rewrite the existing *Clone and record* test (`repos.test.mjs:1478`): it relies on an https→`file://` `insteadOf` plus `protocol.file.allow=always`, which *A rewrite to a local path is refused* now forbids. Keep what it proves (the user's config file applies; an inherited `GIT_DIR` and injected config are ignored), but register a workspace `file:///…/nowhere.git` upstream and rewrite that to the bare repository, so `:file` is allowed.
-- [x] 1.4 In the help topic `skills/context-kit/references/repositories.md`, document that clones are hardened and that an `insteadOf` rewrite to a transport that isn't allowed fails, including an https upstream pointed at a local mirror, which no longer clones even with an explicit `repos clone`. Say the same in the release notes: it changes explicit clones, not only clone on open.
+  Rewrite the existing *Clone and record* test (`repos.test.mjs:1478`): it relies on an https→`file://` `insteadOf` plus `protocol.file.allow=always`, which *A rewrite to a local path is refused* now forbids. Keep what it proves (the user's config file applies; an inherited `GIT_DIR`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG` are ignored; `GIT_CONFIG_COUNT` applies like the global file but can't undo the `-c` pins), but register a workspace `file:///…/nowhere.git` upstream and rewrite that to the bare repository, so `:file` is allowed.
+- [x] 1.4 In the help topic `skills/context-kit/references/repositories.md`, document that clones are hardened and that an `insteadOf` rewrite to a transport that isn't allowed fails, including an https upstream pointed at a local mirror, which no longer clones even with an explicit `repos clone`. Say the same in the release notes: it changes explicit clones, not only clone on open. The release notes are written when the release is cut, so task 5.5 carries that note.
 
 ## 2. clone-on-open (depends on hardened-clone)
 
@@ -161,7 +161,7 @@ network-free:
   - `test/e2e/workspace.test.mjs` or `navigate.test.mjs`: *Hub with a title and keywords* and *Invalid hub names*
 
   Check that `Harness discovery checks` still finds `my-repos`.
-- [ ] 5.5 Update `docs/format.md` (the optional manifest fields, their character rule, and that cores older than this release reject a `hub.json` using them, so a teammate on an older core can't fetch such a mount: upgrade the core before adding them to a shared hub), the release notes for the release that ships this (`docs/release.md` flow), and the help topics `knowledge.md` and `addons-and-install.md` (the `my-hubs` skill).
+- [ ] 5.5 Update `docs/format.md` (the optional manifest fields, their character rule, and that cores older than this release reject a `hub.json` using them, so a teammate on an older core can't fetch such a mount: upgrade the core before adding them to a shared hub), the release notes for the release that ships this (`docs/release.md` flow), which also say that `repos clone` and `repos setup` now run a hardened clone: an `insteadOf` rewrite to a transport that isn't allowed fails, including an https upstream pointed at a local mirror, so this changes explicit clones, not only clone on open (task 1.4), and the help topics `knowledge.md` and `addons-and-install.md` (the `my-hubs` skill).
 
 ## 6. Before archive
 

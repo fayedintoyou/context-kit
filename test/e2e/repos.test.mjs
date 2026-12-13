@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { WINDOWS, basics, environment, fakeCli, fileUrl, literal, posixOnly, posixShell, searchPath, shellWord, systemPath, writable } from './support/platform.mjs';
+import { WINDOWS, basics, environment, fileUrl, literal, posixOnly, posixShell, searchPath, shellWord, systemPath, writable } from './support/platform.mjs';
 import { installedCommand, kitHub, kitMcp } from './support/core.mjs';
 
 const exec = promisify(execFile);
@@ -276,6 +276,16 @@ test('no template or global hook runs during repos clone or repos setup --clone'
   await f.register('personal', 'gamma', { title: 'gamma', resource: await f.upstream('gamma') });
   assert.equal((await cliUnder(f, templateOnly, 'repos', 'clone', 'gamma')).code, 0);
   assert.ok(!await exists(marker('template')), 'no template hook ran');
+  // And a core.hooksPath the caller hands over as GIT_CONFIG_COUNT settings, which the clone keeps
+  // like the global file but cannot use to turn hooks back on.
+  const injected = environment(f.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: slashes(join(f.base, 'hooks')) });
+  await plainClone(injected, alpha, join(f.base, 'control-injected'));
+  assert.ok(await exists(marker('hooksPath')), 'a core.hooksPath hook injected through GIT_CONFIG_COUNT runs under plain git');
+  await rm(marker('hooksPath'));
+  await f.register('personal', 'delta', { title: 'delta', resource: await f.upstream('delta') });
+  assert.equal((await cliUnder(f, injected, 'repos', 'clone', 'delta')).code, 0);
+  assert.ok(await exists(join(f.env.HOME, 'delta/README.md')), 'delta was checked out');
+  assert.ok(!await exists(marker('hooksPath')), 'no injected core.hooksPath hook ran');
 });
 
 // spec: repository-registry / A rewrite to ext is refused
@@ -284,7 +294,10 @@ test('an insteadOf rewrite to ext:: or to a custom remote helper fails, whatever
   const marker = name => join(f.base, `${name}.ran`);
   const bin = join(f.base, 'bin');
   await mkdir(bin);
-  await fakeCli(bin, 'git-remote-foo', `require('node:fs').writeFileSync(${JSON.stringify(marker('foo'))}, 'ran');\nprocess.exit(1);\n`);
+  // An extensionless sh script on every platform, as a hook is: Git for Windows runs one as a remote
+  // helper but not a .cmd shim.
+  await writeFile(join(bin, 'git-remote-foo'), `#!/bin/sh\necho ran > "${slashes(marker('foo'))}"\nexit 1\n`);
+  await chmod(join(bin, 'git-remote-foo'), 0o755);
   const env = await userConfig(f, [
     '[protocol "ext"]\n\tallow = always', '[protocol "foo"]\n\tallow = always',
     `[url "ext::sh -c touch% ${slashes(marker('ext'))}"]\n\tinsteadOf = https://example.test/team/ext-bomb`,
@@ -337,6 +350,13 @@ test('repos clone still tries an http:// or git:// upstream, which fails only on
     assert.equal(failed.error.details.reason, 'network error', `${name}: git attempted the transport`);
     assert.ok(!await exists(join(f.env.HOME, name)), 'nothing is left at the destination');
   }
+  // A failed clone into a path whose parents are new removes those parents too, but not one that holds something else.
+  const nested = await f.cli('repos', 'clone', 'orchard', join(f.base, 'fresh/a/b/orchard'));
+  assert.equal(nested.error?.code, 'CLONE_FAILED');
+  assert.ok(!await exists(join(f.base, 'fresh')), 'the parents this call made are gone');
+  await mkdir(join(f.base, 'kept/inner'), { recursive: true });
+  assert.equal((await f.cli('repos', 'clone', 'orchard', join(f.base, 'kept/inner/orchard'))).error?.code, 'CLONE_FAILED');
+  assert.ok(await exists(join(f.base, 'kept/inner')), 'a parent that already existed stays');
 });
 
 // spec: repository-registry / Command-like resources never register
