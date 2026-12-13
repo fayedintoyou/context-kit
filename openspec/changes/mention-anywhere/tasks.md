@@ -89,21 +89,21 @@ network-free:
 
 ## 3. inbox-default
 
-- [ ] 3.0 In `lib/workspace.mjs`, when `includeInbox` is omitted, catch a workspace hub's `INVALID_INBOX` or `PATH_ESCAPE` from `notePaths` and skip that inbox with a warning naming the hub. With `includeInbox: true` the error stays. `validate` and `capture` are unchanged.
-- [ ] 3.1 In `lib/operations.mjs`, make `includeInbox` `z.boolean().optional()` for `get_context`, `search_context`, `browse_hub` and `read_concept`, and update their descriptions. Have `workspace.mjs` and `navigate.mjs` resolve it per hub:
+- [x] 3.0 In `lib/workspace.mjs`, when `includeInbox` is omitted, catch a workspace hub's `INVALID_INBOX` or `PATH_ESCAPE` from `notePaths` and skip that inbox with a warning naming the hub. With `includeInbox: true` the error stays. `validate` and `capture` are unchanged.
+- [x] 3.1 In `lib/operations.mjs`, make `includeInbox` `z.boolean().optional()` for `get_context`, `search_context`, `browse_hub` and `read_concept`, and update their descriptions. Have `workspace.mjs` and `navigate.mjs` resolve it per hub:
   - omitted: workspace hubs yes, mounts no
   - `true`: all hubs
   - `false`: none
-- [ ] 3.2 Add `reviewed: false` to every inbox item in search results, browse entries and directories, and read results. Add nothing to other concepts. `get_context` keeps its separate `inbox` block.
-- [ ] 3.2b In `get_context`, when `includeInbox` is omitted:
+- [x] 3.2 Add `reviewed: false` to every inbox item in search results, browse entries and directories, and read results. Add nothing to other concepts. `get_context` keeps its separate `inbox` block.
+- [x] 3.2b In `get_context`, when `includeInbox` is omitted:
   - bound the inbox block to 16 KiB of note content, newest first, at most 20 notes, whole notes only
   - add `next` naming `browse_hub` on `inbox` when truncated
   - give each note `generatedBy` and `capturedAt` from its frontmatter's `generated`, or null
 
   `includeInbox: true` keeps the `MAX_OUTPUT` bound and also adds the two fields.
-- [ ] 3.3 Make `search` scan every hub's concepts first, then every hub's inbox notes, under the same 50-result and 2 MiB limits.
-- [ ] 3.4 In `bin/hub.mjs`, add `--no-inbox` for `context`, `search`, `browse` and `read`; it conflicts with `--inbox`. `maps behaviors --inbox` is unchanged.
-- [ ] 3.5 Tests in `test/e2e/navigate.test.mjs`, `test/e2e/workspace.test.mjs` and `test/e2e/mcp.test.mjs`:
+- [x] 3.3 Make `search` scan every hub's concepts first, then every hub's inbox notes, under the same 50-result and 2 MiB limits.
+- [x] 3.4 In `bin/hub.mjs`, add `--no-inbox` for `context`, `search`, `browse` and `read`; it conflicts with `--inbox`. `maps behaviors --inbox` is unchanged.
+- [x] 3.5 Tests in `test/e2e/navigate.test.mjs`, `test/e2e/workspace.test.mjs` and `test/e2e/mcp.test.mjs`:
   - `test/e2e/mcp.test.mjs:111-114` (*CLI and MCP return equivalent context …*) compares MCP `includeInbox: false` with the CLI without `--inbox`. Make it compare `false` with `--no-inbox`, `true` with `--inbox`, and omitted with no flag.
   - *Malformed inbox does not break default reads*
   - *Default inbox budget*
@@ -116,7 +116,7 @@ network-free:
   - *Explicit inbox request unchanged*
 
   Update the existing *Inbox requested* test to opt out first.
-- [ ] 3.6 Update `skills/context-kit/references/capturing.md` and `navigating.md`: notes come back by default, are marked unreviewed, can be opted out of, and a mount's notes stay opt-in.
+- [x] 3.6 Update `skills/context-kit/references/capturing.md` and `navigating.md`: notes come back by default, are marked unreviewed, can be opted out of, and a mount's notes stay opt-in.
 
 ## 4. gemini-redirects
 

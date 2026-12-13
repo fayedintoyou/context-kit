@@ -69,7 +69,7 @@ test('init creates a valid starter workspace and refuses an existing directory',
 
 // spec: context-workspaces / Read curated context
 // spec: context-workspaces / Capture and find
-test('context excludes inbox unless requested; stdin capture is searchable and leaves documents unchanged', async t => {
+test('--no-inbox returns only curated context; stdin capture is searchable by default and leaves documents unchanged', async t => {
   const { workspace, cli, hub } = await fixture(t);
   const before = await snapshot(hub);
   const captured = await cli(['--root', workspace, 'capture', 'personal/main', 'Finding'], 'Zebra crossings need review.\n');
@@ -85,19 +85,29 @@ test('context excludes inbox unless requested; stdin capture is searchable and l
   assert.match(parsed.body, /^# Finding\n\nZebra crossings need review\.\n$/);
   for (const [path, content] of Object.entries(before)) assert.equal(await readFile(path, 'utf8'), content);
 
-  const curated = await cli(['--root', workspace, 'context', 'personal/main']);
+  const curated = await cli(['--root', workspace, 'context', 'personal/main', '--no-inbox']);
   assert.equal(curated.json.inbox, undefined);
   assert.deepEqual(curated.json.documents.map(document => document.path), ['README.md']);
+  // Left alone, the inbox is included, in its own block after the curated documents.
+  const byDefault = await cli(['--root', workspace, 'context', 'personal/main']);
+  assert.deepEqual(byDefault.json.documents.map(document => document.path), ['README.md']);
+  assert.equal(byDefault.json.inbox.status, 'unreviewed');
+  assert.equal(byDefault.json.inbox.notes[0].content, note);
+  assert.deepEqual([byDefault.json.inbox.notes[0].generatedBy, byDefault.json.inbox.notes[0].capturedAt], [parsed.data.generated.by, parsed.data.generated.at]);
   const withInbox = await cli(['--root', workspace, 'context', 'personal/main', '--inbox']);
   assert.equal(withInbox.json.inbox.status, 'unreviewed');
   assert.equal(withInbox.json.inbox.notes[0].content, note);
+  assert.deepEqual(withInbox.json.inbox.notes[0], byDefault.json.inbox.notes[0]);
 
-  assert.deepEqual((await cli(['--root', workspace, 'search', 'zebra'])).json.results, []);
-  const found = await cli(['--root', workspace, 'search', 'zebra', '--inbox']);
-  assert.equal(found.json.results.length, 1);
-  assert.equal(found.json.results[0].inbox, true);
-  assert.equal(found.json.results[0].curated, false);
-  assert.equal(found.json.results[0].path, captured.json.path.replace('hubs/personal/', ''));
+  assert.deepEqual((await cli(['--root', workspace, 'search', 'zebra', '--no-inbox'])).json.results, []);
+  for (const flags of [[], ['--inbox']]) {
+    const found = await cli(['--root', workspace, 'search', 'zebra', ...flags]);
+    assert.equal(found.json.results.length, 1);
+    assert.equal(found.json.results[0].inbox, true);
+    assert.equal(found.json.results[0].reviewed, false);
+    assert.equal(found.json.results[0].curated, false);
+    assert.equal(found.json.results[0].path, captured.json.path.replace('hubs/personal/', ''));
+  }
   assert.equal((await cli(['--root', workspace, 'validate'])).code, 0);
 
   const second = await cli(['--root', workspace, 'capture', 'personal/main', 'Finding'], 'Zebra again');
@@ -141,7 +151,7 @@ test('capture into a symlinked inbox fails before writing', async t => {
 // spec: agent-interface / Invalid CLI request
 test('unsupported commands and options exit nonzero with a coded stderr error', async t => {
   const { workspace, cli } = await fixture(t);
-  for (const args of [['frobnicate'], ['list', 'extra'], ['--bogus', 'list'], ['list', '--inbox'], ['--root']]) {
+  for (const args of [['frobnicate'], ['list', 'extra'], ['--bogus', 'list'], ['list', '--inbox'], ['list', '--no-inbox'], ['search', 'x', '--inbox', '--no-inbox'], ['--root']]) {
     const result = await cli(['--root', workspace, ...args]);
     assert.notEqual(result.code, 0, args.join(' '));
     assert.equal(result.stdout, '');

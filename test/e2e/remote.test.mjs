@@ -222,6 +222,33 @@ test('capture is absent over HTTP without --allow-write', async t => {
   await assert.rejects(readdir(join(hub, 'inbox')), { code: 'ENOENT' });
 });
 
+// spec: context-workspaces / Captured note comes back in the next read
+test('a note captured over HTTP with writes allowed comes back in the next client\'s context, marked unreviewed', async t => {
+  const { serve, remote, hub } = await fixture(t);
+  const { url } = await serve(['--allow-write']);
+  const writer = await remote(url);
+  const captured = await writer.callTool({ name: 'capture_note', arguments: { id: 'personal/main', title: 'Heron roost', body: 'Nine herons roost by the weir.' } });
+  assert.ok(!captured.isError, captured.content[0].text);
+  const reader = await remote(url, { name: 'second-client', version: '0.0.0' });
+  const context = await reader.callTool({ name: 'get_context', arguments: { id: 'personal/main' } });
+  assert.ok(!context.isError, context.content[0].text);
+  const result = context.structuredContent;
+  assert.deepEqual(result.documents.map(document => document.path), ['README.md']);
+  assert.equal(result.inbox.status, 'unreviewed');
+  assert.equal(result.inbox.notes.length, 1);
+  assert.equal(result.inbox.notes[0].path, captured.structuredContent.path.replace('hubs/personal/', ''));
+  assert.match(result.inbox.notes[0].content, /Nine herons roost by the weir\./);
+  assert.equal(typeof result.inbox.notes[0].generatedBy, 'string');
+  assert.match(result.inbox.notes[0].capturedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  // The document order in the result: curated documents, then the inbox block.
+  const keys = Object.keys(result);
+  assert.ok(keys.indexOf('documents') < keys.indexOf('inbox'));
+  assert.equal((await readdir(join(hub, 'inbox'))).length, 1);
+  // And the note is found by search, marked unreviewed.
+  const found = (await reader.callTool({ name: 'search_context', arguments: { query: 'herons' } })).structuredContent.results;
+  assert.deepEqual(found.map(({ inbox, reviewed }) => [inbox, reviewed]), [[true, false]]);
+});
+
 // spec: remote-access / Default address
 test('the server listens on loopback unless told otherwise', async t => {
   const { serve } = await fixture(t);

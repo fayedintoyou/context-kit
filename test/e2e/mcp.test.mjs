@@ -101,19 +101,31 @@ test('--allow-write exposes capture_note and captures are found via search', asy
   assert.match(note.body, /^# Agent finding\n\nQuokka habitats\.\n$/);
   const found = await client.callTool({ name: 'search_context', arguments: { query: 'quokka', includeInbox: true } });
   assert.equal(found.structuredContent.results.length, 1);
-  assert.equal((await client.callTool({ name: 'search_context', arguments: { query: 'quokka' } })).structuredContent.results.length, 0);
+  assert.equal((await client.callTool({ name: 'search_context', arguments: { query: 'quokka', includeInbox: false } })).structuredContent.results.length, 0);
+  const byDefault = (await client.callTool({ name: 'search_context', arguments: { query: 'quokka' } })).structuredContent.results;
+  assert.deepEqual(byDefault.map(({ inbox, reviewed }) => [inbox, reviewed]), [[true, false]]);
 });
 
 // spec: agent-interface / Equivalent context
-test('CLI and MCP return equivalent context for the same workspace', async t => {
+test('CLI and MCP return equivalent context for the same workspace, whether the inbox is opted out, requested or left alone', async t => {
   const { connect, cli } = await fixture(t);
+  const writer = await connect('--allow-write');
+  const captured = await writer.callTool({ name: 'capture_note', arguments: { id: 'personal/main', title: 'Heron count', body: 'Eleven herons at dawn.' } });
+  assert.ok(!captured.isError, captured.content[0].text);
   const client = await connect();
-  for (const includeInbox of [false, true]) {
-    const mcp = await client.callTool({ name: 'get_context', arguments: { id: 'personal/main', includeInbox } });
+  // false is --no-inbox, true is --inbox, and omitted is no flag.
+  const states = [[{ includeInbox: false }, ['--no-inbox']], [{ includeInbox: true }, ['--inbox']], [{}, []]];
+  for (const [options, flags] of states) {
+    const mcp = await client.callTool({ name: 'get_context', arguments: { id: 'personal/main', ...options } });
     assert.ok(!mcp.isError);
-    const expected = await cli('context', 'personal/main', ...(includeInbox ? ['--inbox'] : []));
-    assert.deepEqual(mcp.structuredContent, expected);
-    assert.deepEqual(parse(mcp), expected);
+    const expected = await cli('context', 'personal/main', ...flags);
+    assert.deepEqual(mcp.structuredContent, expected, JSON.stringify(options));
+    assert.deepEqual(parse(mcp), expected, JSON.stringify(options));
+    assert.equal(Boolean(expected.inbox), options.includeInbox !== false, JSON.stringify(options));
+    for (const [tool, args, command] of [['search_context', { query: 'herons' }, ['search', 'herons']], ['browse_hub', { id: 'personal/main' }, ['browse', 'personal/main']]]) {
+      const viaMcp = await client.callTool({ name: tool, arguments: { ...args, ...options } });
+      assert.deepEqual(viaMcp.structuredContent, await cli(...command, ...flags), `${tool} ${JSON.stringify(options)}`);
+    }
   }
   assert.deepEqual((await client.callTool({ name: 'list_hubs', arguments: {} })).structuredContent, await cli('list'));
   assert.deepEqual((await client.callTool({ name: 'read_skill', arguments: { id: 'personal/main', reference: 'kit:independent-review' } })).structuredContent,

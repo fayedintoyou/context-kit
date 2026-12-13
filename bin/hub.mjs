@@ -18,10 +18,10 @@ const help = `Usage: context-kit [--root <directory>] <command>        (context-
       [--global-rule | --no-global-rule]   (a Claude Code user rule; kept by later installs until --no-global-rule)
   agents status | agents uninstall [--agent claude,codex] [--force] [--adopt]
   list | validate
-  context <hub-id> [--inbox]
-  browse <hub-id> [directory] [--offset <n>] [--inbox]
-  read <hub-id> <concept-id> | read <hub-id>:/<concept-id>   [--frontmatter] [--inbox]
-  search <text> [--inbox]
+  context <hub-id> [--inbox | --no-inbox]   (workspace hubs' inbox notes are included unless --no-inbox; --inbox adds mounted hubs' too)
+  browse <hub-id> [directory] [--offset <n>] [--inbox | --no-inbox]
+  read <hub-id> <concept-id> | read <hub-id>:/<concept-id>   [--frontmatter] [--inbox | --no-inbox]
+  search <text> [--inbox | --no-inbox]
   skills | addons
   read-skill <hub-id> <reference> [--file <path>]
   capture <hub-id> <title> [--by <actor>]   (UTF-8 body on stdin)
@@ -45,7 +45,7 @@ const help = `Usage: context-kit [--root <directory>] <command>        (context-
       [--skip-review "<reason>"] [--no-checks "<reason>"] [--bootstrap-policy]
 Root precedence: --root, CONTEXT_KIT_ROOT, toolkit checkout (read-only).`;
 try {
-  const { options, positional } = parseArgs(process.argv.slice(2), ['--root', '--inbox', '--store', '--kit', '--by', '--offset', '--frontmatter', '--file', '--addons', '--agent', '--scope', '--project', '--link', '--force', '--adopt', '--allow-write', '--global-mcp', '--global-rule', '--no-global-rule', '--name', '--help', '--path', '--ref', '--to', '--check', '--alias', '--title', '--concept', '--description', '--ready', '--rehearse',
+  const { options, positional } = parseArgs(process.argv.slice(2), ['--root', '--inbox', '--no-inbox', '--store', '--kit', '--by', '--offset', '--frontmatter', '--file', '--addons', '--agent', '--scope', '--project', '--link', '--force', '--adopt', '--allow-write', '--global-mcp', '--global-rule', '--no-global-rule', '--name', '--help', '--path', '--ref', '--to', '--check', '--alias', '--title', '--concept', '--description', '--ready', '--rehearse',
     '--sha', '--repo', '--wait', '--timeout', '--method', '--skip-review', '--no-checks', '--bootstrap-policy', '--depth', '--scan', '--clone', '--ask',
     '--source', '--strict', '--format', '--write', '--hub', '--at', '--full', '--role', '--budget', '--seed', '--check-mcp', '--from'], ['--scan']);
   if (options['--help']) { process.stdout.write(help + '\n'); }
@@ -67,11 +67,11 @@ try {
     if (command === 'setup' && options['--from'] !== undefined) {
       if (args.length > 1) fail('INVALID_INPUT', help);
       if (options['--kit'] || options['--addons']) fail('INVALID_INPUT', "--kit and --addons don't apply to setup --from: the workspace's own pin and addons do");
-      if (options['--root'] || options['--inbox'] || options['--store']) fail('INVALID_INPUT', 'setup takes its destination as an argument');
+      if (options['--root'] || options['--inbox'] || options['--no-inbox'] || options['--store']) fail('INVALID_INPUT', 'setup takes its destination as an argument');
       if (options['--scan'] || options['--ask'] || options['--depth'] !== undefined) fail('INVALID_INPUT', 'setup --from runs repos setup with its defaults; of its options it takes only --clone');
       result = await joinWorkspace(options['--from'], args[0], { installArgs: installArgs(), clone: list(options['--clone']) ?? [] });
     } else if ((command === 'init' || command === 'setup') && args.length === 1) {
-      if (options['--root'] || options['--inbox'] || options['--store']) fail('INVALID_INPUT', `${command} takes its destination as an argument`);
+      if (options['--root'] || options['--inbox'] || options['--no-inbox'] || options['--store']) fail('INVALID_INPUT', `${command} takes its destination as an argument`);
       if (options['--clone']) fail('INVALID_INPUT', '--clone applies to setup only with --from, and to repos setup');
       if (command === 'init') result = await initWorkspace(args[0], { kit: options['--kit'], addons: list(options['--addons']) });
       else {
@@ -102,6 +102,8 @@ try {
       const count = { help: [0, 1], addons: [0], skills: [0], list: [0], validate: [0], context: [1], browse: [1, 2], read: [1, 2], search: [1], 'read-skill': [2], capture: [2] };
       const mapsBehaviors = command === 'maps' && args[0] === 'behaviors';
       if (options['--inbox'] && !['context', 'search', 'browse', 'read'].includes(command) && !mapsBehaviors) fail('INVALID_INPUT', '--inbox applies only to context, search, browse, read and maps behaviors');
+      if (options['--no-inbox'] && !['context', 'search', 'browse', 'read'].includes(command)) fail('INVALID_INPUT', '--no-inbox applies only to context, search, browse and read');
+      if (options['--inbox'] && options['--no-inbox']) fail('INVALID_INPUT', 'Pass --inbox or --no-inbox, not both');
       const storeCommands = ['list', 'read', 'audit', 'garden', 'parties', 'status', 'next', 'slice', 'reconcile', 'archivable', 'archive'];
       if (options['--store'] && !mapsBehaviors && (command !== 'specs' || !storeCommands.includes(args[0]))) fail('INVALID_INPUT', `--store applies only to specs ${storeCommands.join('/')} and maps behaviors`);
       if ((options['--source'] || options['--hub'] || options['--full']) && !mapsBehaviors) fail('INVALID_INPUT', '--source, --hub and --full apply only to maps behaviors');
@@ -202,7 +204,8 @@ try {
           ...(timeout === undefined ? {} : { timeout }) });
       } else {
         if (!Object.hasOwn(count, command) || !count[command].includes(args.length)) fail('INVALID_INPUT', help);
-        const includeInbox = Boolean(options['--inbox']);
+        // No flag leaves includeInbox omitted: the workspace's own hubs' notes, not a mount's.
+        const includeInbox = options['--inbox'] ? true : options['--no-inbox'] ? false : undefined;
         if (command === 'list') result = await execute(selection, 'list_hubs');
         if (command === 'validate') result = await execute(selection, 'validate_hubs');
         if (command === 'context') result = await execute(selection, 'get_context', { id: args[0], includeInbox });
