@@ -1,35 +1,41 @@
-# Slices merge to main one at a time. Only clone-on-open depends on another slice;
-# hardened-clone, inbox-default, gemini-redirects and topic-routing can be built in parallel
-# (keep to two at a time on the one machine). Suggested order: hardened-clone with
-# inbox-default, then clone-on-open with gemini-redirects, then topic-routing.
+# Slices merge to main one at a time. clone-on-open depends on hardened-clone, and
+# clone-on-open-mcp on clone-on-open. hardened-clone, inbox-default, gemini-redirects and
+# topic-routing are independent (keep to two building at a time on the one machine).
+# Suggested order: hardened-clone with inbox-default; clone-on-open with gemini-redirects;
+# clone-on-open-mcp with topic-routing.
 slices:
   - id: hardened-clone
-    title: One hardened git clone for repos clone and repos setup
+    title: One hardened git clone (GIT_ALLOW_PROTOCOL, hooks off, no submodules) for repos clone and repos setup
     implements:
       - repository-registry / Hardened clone
-    paths: ["lib/repos.mjs", "lib/git-env.mjs", "test/e2e/repos.test.mjs", "skills/context-kit/references/repositories.md", "openspec/changes/mention-anywhere/**"]
+    paths: ["lib/repos.mjs", "lib/git-env.mjs", "test/e2e/repos.test.mjs", "test/e2e/support/**", "skills/context-kit/references/repositories.md", "openspec/changes/mention-anywhere/**"]
   - id: clone-on-open
-    title: repos open and open_repo clone or adopt a missing workspace repository, with refusals and failures as missing plus clone
+    title: repos open clones or adopts a missing workspace repository, with refusals and failures as missing plus clone
     implements:
       - repository-context / Open a repository
       - repository-context / Unmapped repository
       - repository-context / Clone on open
-      - repository-context / Clone on open over MCP
       - repository-context / Adopt the default checkout
       - repository-context / Clone on open refusals
       - repository-context / Clone on open failures
       - repository-registry / Routing skill guidance
     depends_on: [hardened-clone]
-    paths: ["lib/repos.mjs", "lib/repo-context.mjs", "lib/operations.mjs", "bin/hub.mjs", "test/e2e/repo-context.test.mjs", "test/e2e/repos.test.mjs", "test/e2e/agents.test.mjs", "skills/context-kit/references/repositories.md", "skills/context-kit/references/commands.md", "openspec/changes/mention-anywhere/**"]
+    paths: ["lib/repos.mjs", "lib/repo-context.mjs", "lib/operations.mjs", "bin/hub.mjs", "test/e2e/repo-context.test.mjs", "test/e2e/repos.test.mjs", "test/e2e/agents.test.mjs", "test/e2e/support/**", "docs/testing.md", "skills/context-kit/references/repositories.md", "skills/context-kit/references/commands.md", "openspec/changes/mention-anywhere/**"]
+  - id: clone-on-open-mcp
+    title: open_repo clone argument, effective only on a write-enabled stdio server
+    implements:
+      - repository-context / Clone on open over MCP
+    depends_on: [clone-on-open]
+    paths: ["lib/operations.mjs", "lib/repo-context.mjs", "test/e2e/repo-context.test.mjs", "test/e2e/repos.test.mjs", "skills/context-kit/references/repositories.md", "openspec/changes/mention-anywhere/**"]
   - id: inbox-default
-    title: Workspace inbox notes included and marked reviewed false by default; mounted inboxes opt-in
+    title: Workspace inbox notes included by default within a 16 KiB budget, marked reviewed false; mounted inboxes opt-in
     implements:
       - progressive-disclosure / Inbox included and marked
       - progressive-disclosure / Inbox matches come last
       - context-workspaces / Bounded context retrieval
-    paths: ["lib/operations.mjs", "lib/workspace.mjs", "lib/navigate.mjs", "bin/hub.mjs", "test/e2e/navigate.test.mjs", "test/e2e/workspace.test.mjs", "test/e2e/remote.test.mjs", "test/e2e/mounts.test.mjs", "skills/context-kit/references/capturing.md", "skills/context-kit/references/navigating.md", "openspec/changes/mention-anywhere/**"]
+    paths: ["lib/operations.mjs", "lib/workspace.mjs", "lib/navigate.mjs", "bin/hub.mjs", "test/e2e/navigate.test.mjs", "test/e2e/workspace.test.mjs", "test/e2e/mcp.test.mjs", "test/e2e/remote.test.mjs", "test/e2e/mounts.test.mjs", "skills/context-kit/references/capturing.md", "skills/context-kit/references/navigating.md", "openspec/changes/mention-anywhere/**"]
   - id: gemini-redirects
-    title: Exact host and path-prefix redirect allowlist with Google's Gemini redirects by default, and the stale remote docs
+    title: Exact host and one-segment path-prefix redirect allowlist with Google's Gemini redirects by default, and the stale remote docs
     implements:
       - remote-access / Registration redirect allowlist
       - remote-access / Gemini redirects by default
@@ -40,4 +46,4 @@ slices:
       - knowledge-format / Hub names
       - agent-installation / Generated skills
       - agent-installation / Topic routing skill
-    paths: ["lib/hubs.mjs", "lib/hub-routing.mjs", "lib/repos.mjs", "lib/workspace.mjs", "lib/install.mjs", "lib/operations.mjs", "test/e2e/agents.test.mjs", "test/e2e/workspace.test.mjs", "test/e2e/navigate.test.mjs", "docs/format.md", "skills/context-kit/references/knowledge.md", "skills/context-kit/references/addons-and-install.md", "openspec/changes/mention-anywhere/**"]
+    paths: ["lib/hubs.mjs", "lib/hub-routing.mjs", "lib/repos.mjs", "lib/workspace.mjs", "lib/install.mjs", "lib/operations.mjs", "test/e2e/agents.test.mjs", "test/e2e/workspace.test.mjs", "test/e2e/navigate.test.mjs", "docs/format.md", "docs/release.md", "skills/context-kit/references/knowledge.md", "skills/context-kit/references/addons-and-install.md", "openspec/changes/mention-anywhere/**"]

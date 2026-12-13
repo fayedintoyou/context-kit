@@ -1,15 +1,15 @@
 ## MODIFIED Requirements
 
 ### Requirement: Registration redirect allowlist
-The edge SHALL refuse dynamic client registration unless every redirect URI matches an allowlist entry: a bare host by exact hostname, or a `host/prefix/` entry by exact hostname, `https:`, default port and a path starting with the prefix plus one more character. It SHALL refuse encoded slashes, dot segments and wildcard entries.
+The edge SHALL refuse dynamic client registration unless every redirect URI matches an allowlist entry: a bare host by exact hostname, or a `host/prefix/` entry by `https:`, no userinfo, default port, exact hostname, and a raw and parsed path of exactly the prefix plus one segment of `[A-Za-z0-9_-]`, with no query or fragment. It SHALL refuse wildcard entries.
 
 #### Scenario: Unlisted redirect host
 - **WHEN** a client registers with a redirect URI on a host that is not allowlisted
 - **THEN** registration fails with `invalid_redirect_uri` and no client is stored
 
 #### Scenario: Prefix entry matched exactly
-- **WHEN** `ALLOWED_REDIRECT_HOSTS` is `host.example/r/` and clients register with `https://host.example/r/abc`, then `http://host.example/r/abc`, `https://host.example/x/abc`, `https://host.example/r/`, `https://host.example/r/..%2Fx`, `https://host.example/r/../x`, `https://host.example:8443/r/abc` and `https://sub.host.example/r/abc`
-- **THEN** only the first registers and every other fails with `invalid_redirect_uri`
+- **WHEN** `ALLOWED_REDIRECT_HOSTS` is `host.example/r/` and clients register with `https://host.example/r/abc`, `https://HOST.EXAMPLE/r/abc`, then `http://host.example/r/abc`, `https://host.example/x/abc`, `https://host.example/r/`, `https://host.example/r/abc/def`, `https://host.example/r/abc?x=1`, `https://host.example/r/..%2Fx`, `https://host.example/r/../x`, `https://host.example/r/%2e%2e/x`, `https://host.example/r\abc`, `https://host.example/r/%5Cabc`, `https://user@host.example/r/abc`, `https://host.example./r/abc`, `https://host.example:8443/r/abc` and `https://sub.host.example/r/abc`
+- **THEN** only the first two register and every other fails with `invalid_redirect_uri`
 
 #### Scenario: Wildcard configuration refused
 - **WHEN** `ALLOWED_REDIRECT_HOSTS` contains `*.googleusercontent.com` and a client registers

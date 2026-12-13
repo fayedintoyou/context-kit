@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Bounded context retrieval
-The system SHALL list hubs, retrieve curated documents and declared skills, and search literal text with bounded output. Retrieving a workspace hub's context SHALL include its captured notes in a separate block marked unreviewed, after the curated documents and within the output bounds, unless the caller opts out; a mounted hub's notes SHALL be included only on request.
+The system SHALL list hubs, retrieve curated documents and declared skills, and search literal text with bounded output. Retrieving a workspace hub's context SHALL include its captured notes, newest first, in a separate block marked unreviewed, after the curated documents and unless the caller opts out: whole notes within 16 KiB of content by default, each with its author and capture time. A mounted hub's notes SHALL be included only on request.
 
 #### Scenario: Read curated context
 - **WHEN** a caller retrieves a workspace hub's context with `--no-inbox` or `includeInbox: false`
@@ -14,3 +14,7 @@ The system SHALL list hubs, retrieve curated documents and declared skills, and 
 #### Scenario: Explicit inbox request unchanged
 - **WHEN** a caller retrieves a mounted hub's context with `includeInbox: true` and then with no inbox option
 - **THEN** the first result has the mount's notes in its `inbox` block and the second has no `inbox` block
+
+#### Scenario: Default inbox budget
+- **WHEN** a workspace hub's inbox holds 20 notes of 10 KiB each and a caller retrieves its context with no inbox option, then with `includeInbox: true`
+- **THEN** the first result's `inbox` block holds only the newest whole notes within 16 KiB, each with `generatedBy` and `capturedAt`, with `total` 20, `truncated` true and `next` naming `browse_hub` on `inbox`, and the second holds more notes within the 128 KiB output bound

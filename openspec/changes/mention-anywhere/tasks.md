@@ -12,22 +12,22 @@ network-free:
 
 ## 1. hardened-clone
 
-- [ ] 1.1 In `lib/repos.mjs`, add `hardenedClone(repository, destination, { explicit, local })`:
-  - Arguments: `-c protocol.allow=never`, then `protocol.https.allow=always` and `protocol.ssh.allow=always`.
-  - Add `protocol.file.allow=always` only when the upstream is a workspace local or `file:` path.
-  - Add `protocol.http.allow=always` and `protocol.git.allow=always` only when `explicit`.
+- [ ] 1.1 In `lib/repos.mjs`, add `hardenedClone(repository, destination, { explicit, local, auto })`. Its environment is `gitEnvironment({ keepConfig: true })` with:
+  - `GIT_ALLOW_PROTOCOL` always set, overwriting any inherited value (`gitEnvironment()` passes one through today), to `https:ssh`, plus `:file` when `local` (a workspace local or `file:` upstream), plus `:http:git` when `explicit`. This is the enforcement: per-protocol config such as `protocol.ext.allow=always` beats `protocol.allow`, but not this variable.
+  - Defence-in-depth `-c` flags: `protocol.allow=never`, then `protocol.https.allow=always` and `protocol.ssh.allow=always`, plus `protocol.file.allow=always` when `local`, plus `protocol.http.allow=always` and `protocol.git.allow=always` when `explicit`.
   - Then `-c core.hooksPath=<null device>` (`/dev/null`, or `NUL` on Windows; check which one git for Windows accepts) and `-c submodule.recurse=false`.
   - Then `clone --quiet --no-recurse-submodules -- <upstream> <destination>`.
-  - Environment: `gitEnvironment({ keepConfig: true })` plus `GIT_TERMINAL_PROMPT=0`, and stdin closed.
-  - Set `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` only when neither `GIT_SSH_COMMAND` nor `git config core.sshCommand` is set.
-- [ ] 1.2 Route `cloneRepository` (and through it `setupRepositories`) through `hardenedClone`. Keep `DESTINATION_EXISTS`, `CLONE_FAILED` and the `cloneFailure` categories. On failure, remove a destination this call created.
+  - When `auto` (clone on open): `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `-c credential.interactive=false`, and stdin closed. Set `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` only when neither `GIT_SSH_COMMAND` nor `git config core.sshCommand` is set. An explicit clone keeps today's prompting.
+- [ ] 1.2 Route `cloneRepository`, and through it `setupRepositories`, through `hardenedClone` with `explicit: true`. Keep `DESTINATION_EXISTS`, `CLONE_FAILED` and the `cloneFailure` categories. On failure, remove a destination this call created.
 - [ ] 1.3 Add these tests to `test/e2e/repos.test.mjs`, configuring git through `GIT_CONFIG_GLOBAL` in the test environment:
-  - *No hook runs during a clone*: global `init.templateDir` `post-checkout` hook and global `core.hooksPath` markers.
-  - *A rewrite to ext is refused*: `protocol.ext.allow=always` plus an `insteadOf` to `ext::`, with a marker.
+  - *No hook runs during a clone*: `repos clone` and `repos setup --clone`, each with a global `init.templateDir` `post-checkout` hook and a global `core.hooksPath` hook writing markers.
+  - *A rewrite to ext is refused*: `protocol.ext.allow=always` plus an `insteadOf` to `ext::`, and `protocol.foo.allow=always` plus an `insteadOf` to `foo::` with a `git-remote-foo` written by `fakeCli` on `PATH`, each with a marker. Also set an inherited `GIT_ALLOW_PROTOCOL=ext:foo:https` in the caller's environment, to prove it is overwritten.
+  - *A rewrite to a local path is refused*
+  - *Explicit clone keeps plaintext transports*
   - *Command-like resources never register*: `validate`, then `repos open` gives `UNKNOWN_REPOSITORY`, with a marker.
 
   Check that the existing *Clone and record* test still passes.
-- [ ] 1.4 In the help topic `skills/context-kit/references/repositories.md`, document that clones are hardened and that an `insteadOf` rewrite to an unlisted transport fails.
+- [ ] 1.4 In the help topic `skills/context-kit/references/repositories.md`, document that clones are hardened and that an `insteadOf` rewrite to a transport that isn't allowed fails.
 
 ## 2. clone-on-open (depends on hardened-clone)
 
@@ -38,48 +38,75 @@ network-free:
   - When the default destination exists: adopt it if it is a checkout's top with a matching remote and `HEAD^{commit}` resolves (use `sealedGit`, exported from `lib/repo-context.mjs` or moved to a shared module); otherwise refuse with `DESTINATION_EXISTS`.
   - Otherwise create the destination with an exclusive `mkdir`, then clone with `hardenedClone`. On failure, remove the directory and return `CLONE_FAILED` with its category.
   - Record the checkout and refresh the generated skills only after success.
-- [ ] 2.2 In `lib/repo-context.mjs` `openRepository(..., { clone, allowWrite })`, decide whether to clone:
+- [ ] 2.2 In `lib/repo-context.mjs` `openRepository(..., { clone })`, decide whether to clone:
   - It clones only when there is no record, or the recorded directory is gone.
-  - With clone on and writes allowed, call `acquireCheckout` and then open the located checkout, adding `clone: { status }`.
-  - With clone on but writes not allowed, return `missing` plus `clone: { status: 'skipped', code: 'WRITE_DISABLED' }`.
+  - With clone on, call `acquireCheckout`, then open the located checkout, adding `clone: { status }`.
   - A recorded directory that exists but is no longer a checkout's top is refused with `DESTINATION_EXISTS`, with no clone attempt.
   - Refused and failed results are `missing` plus `clone`, with every existing field unchanged.
   - With clone off, return exactly today's result.
   - Keep the 8 KiB budget, and add a case for `clone` to the adversarial-metadata test.
-- [ ] 2.3 In `lib/operations.mjs`:
-  - Add `clone: z.boolean().default(true)` to the `open_repo` schema.
-  - Have `execute()` pass `allowWrite` from the selection to `run`.
-  - The CLI selection already has `allowWrite: true`.
-  - Rewrite the `open_repo` description: it clones a missing workspace repository when writes are allowed, it never clones a mounted repository, and it is no longer described as read-only.
-  - `localOnly` stays.
+  - Add a code comment that `execute()` can run open a second time when a mount pin moves, which adopts and never clones twice.
+- [ ] 2.3 In `lib/operations.mjs`, the CLI path passes `clone` from `--no-clone`. MCP `open_repo` in this slice passes `clone: false` and doesn't change; slice `clone-on-open-mcp` adds the argument.
 - [ ] 2.4 In `bin/hub.mjs`, add `--no-clone`, valid only for `repos open`, and update its usage line.
 - [ ] 2.5 Update the routing skill body (`routingSkill` in `lib/repos.mjs`): for a missing repository, say that `repos open <id>` clones it, then give `repos clone` and `repos locate`. Update the *Missing checkout guidance* test.
-- [ ] 2.6 Add `--no-clone` to every existing test that opens an unrecorded or stale repository through the CLI. Start with `test/e2e/repo-context.test.mjs`: *Not checked out here*, *Stale mapping*, and any other `repos open` on a missing repository. Find the rest with `grep -n "'open'" test/e2e/*.mjs`. Update *Not checked out here* to call `open_repo` with `clone: false`, and to assert there is no `clone` field.
+- [ ] 2.6 Update the existing tests that would otherwise attempt a network clone or see a new `clone` field. Each one gets `--no-clone`, or asserts the new field where the test is about mounts:
+  - `test/e2e/repo-context.test.mjs`: *Not checked out here* (CLI `--no-clone`; the MCP call there still matches, since MCP doesn't clone in this slice), *Stale mapping*, and any other `repos open` of a missing repository (`grep -n "'open'" test/e2e/repo-context.test.mjs`).
+  - `test/e2e/repos.test.mjs`:
+    - around line 1716, *repos open through an alternate id …*: a mounted repository, so the result gains `clone` `{status: refused, code: CLONE_REFUSED, reason: mounted}`. Assert it, or pass `--no-clone`.
+    - the `opened` helpers at about lines 1775 (*every kind of workspace name beats a mount …*), 1860 (*every name in the triggers …*) and 1896 (*names match after Unicode normalization …*)
+    - line 1998 (*mounted repositories with the largest allowed names …*)
+    - line 2036 (*workspace-only names distinct before NFKC …*)
+
+    Each of those opens an unrecorded `https://github.com/example/…` repository, so pass `--no-clone`.
+  - Grep every suite once more for `'repos', 'open'` and `open_repo` before finishing.
 - [ ] 2.7 New tests in `test/e2e/repo-context.test.mjs`:
-  - *Mention clones and opens*
+  - *Mention clones and opens*, with a global `core.hooksPath` marker
   - *Stale record replaced by a clone*
-  - *Write-enabled server clones* and *Read-only server does not clone*, both over a stdio MCP SDK client
   - *Existing checkout at the default place*
   - *Something else at the default place*
-  - *Mounted repository is not cloned*, using the mount fixture helpers from `test/e2e/mounts.test.mjs` with an https upstream; assert git never ran by checking that no directory appears
+  - *Recording fails, then adoption*: `posixOnly`, making `.state` read-only. List it in docs/testing.md.
+  - *Mounted repository is not cloned*, using the mount fixture helpers from `test/e2e/mounts.test.mjs` with an https upstream
   - *Plaintext transport is not cloned*
+  - *Unsafe destination name*
   - *Unreachable upstream*
 
-  Keep *Not offered over HTTP* passing.
+  For the two "git is never invoked" scenarios, put a logging `git` shim made with `fakeCli` first on the test's `PATH`. It appends its arguments to a log, then runs the real git. Assert that no `clone` was logged. The shim is test harness only.
 - [ ] 2.8 Update the docs:
-  - `skills/context-kit/references/repositories.md`: clone on open, `--no-clone`, MCP needs `--allow-write`, mounted repositories need `repos clone`, the refusal and failure codes, the 10-minute timeout, and that a partial directory left by a killed clone must be removed by hand.
+  - `skills/context-kit/references/repositories.md`: clone on open, `--no-clone`, mounted repositories need `repos clone`, the refusal and failure codes, the 10-minute timeout, no prompts, and that a partial directory left by a killed clone must be removed by hand.
   - `skills/context-kit/references/commands.md`: the same, briefly.
+
+## 2b. clone-on-open-mcp (depends on clone-on-open)
+
+- [ ] 2b.1 In `lib/operations.mjs`:
+  - Add `clone: z.boolean().default(true)` to the `open_repo` schema.
+  - Have `execute()` pass `allowWrite` from the selection to `run`.
+  - Rewrite the `open_repo` description: it clones a missing workspace repository when writes are allowed, never a mounted one, and is no longer described as read-only.
+  - `localOnly` stays.
+- [ ] 2b.2 In `openRepository`, with clone on but writes not allowed, return `missing` plus `clone: { status: 'skipped', code: 'WRITE_DISABLED' }`, writing nothing.
+- [ ] 2b.3 Update existing tests that compare CLI and MCP opens of a missing repository to pass `clone: false` to `open_repo` (*Not checked out here*, and any others the grep in 2.6 found).
+- [ ] 2b.4 Tests, over a stdio MCP SDK client: *Write-enabled server clones*, *Read-only server does not clone* and *Clone off over MCP*. Keep *Not offered over HTTP* passing.
+- [ ] 2b.5 Docs: `repositories.md` says MCP clones only with `--allow-write`.
 
 ## 3. inbox-default
 
+- [ ] 3.0 In `lib/workspace.mjs`, when `includeInbox` is omitted, catch a workspace hub's `INVALID_INBOX` or `PATH_ESCAPE` from `notePaths` and skip that inbox with a warning naming the hub. With `includeInbox: true` the error stays. `validate` and `capture` are unchanged.
 - [ ] 3.1 In `lib/operations.mjs`, make `includeInbox` `z.boolean().optional()` for `get_context`, `search_context`, `browse_hub` and `read_concept`, and update their descriptions. Have `workspace.mjs` and `navigate.mjs` resolve it per hub:
   - omitted: workspace hubs yes, mounts no
   - `true`: all hubs
   - `false`: none
 - [ ] 3.2 Add `reviewed: false` to every inbox item in search results, browse entries and directories, and read results. Add nothing to other concepts. `get_context` keeps its separate `inbox` block.
+- [ ] 3.2b In `get_context`, when `includeInbox` is omitted:
+  - bound the inbox block to 16 KiB of note content, newest first, at most 20 notes, whole notes only
+  - add `next` naming `browse_hub` on `inbox` when truncated
+  - give each note `generatedBy` and `capturedAt` from its frontmatter's `generated`, or null
+
+  `includeInbox: true` keeps the `MAX_OUTPUT` bound and also adds the two fields.
 - [ ] 3.3 Make `search` scan every hub's concepts first, then every hub's inbox notes, under the same 50-result and 2 MiB limits.
 - [ ] 3.4 In `bin/hub.mjs`, add `--no-inbox` for `context`, `search`, `browse` and `read`; it conflicts with `--inbox`. `maps behaviors --inbox` is unchanged.
-- [ ] 3.5 Tests in `test/e2e/navigate.test.mjs` and `test/e2e/workspace.test.mjs`:
+- [ ] 3.5 Tests in `test/e2e/navigate.test.mjs`, `test/e2e/workspace.test.mjs` and `test/e2e/mcp.test.mjs`:
+  - `test/e2e/mcp.test.mjs:111-114` (*CLI and MCP return equivalent context …*) compares MCP `includeInbox: false` with the CLI without `--inbox`. Make it compare `false` with `--no-inbox`, `true` with `--inbox`, and omitted with no flag.
+  - *Malformed inbox does not break default reads*
+  - *Default inbox budget*
   - *Inbox by default*
   - *Inbox requested* (now opting out first)
   - *Mounted inbox stays opt-in*
@@ -95,14 +122,15 @@ network-free:
 
 - [ ] 4.1 In `edge/cloudflare/src/index.mjs`:
   - Parse each `ALLOWED_REDIRECT_HOSTS` entry as a bare host or `host/prefix/`. An entry with `*`, a scheme, or a prefix not ending in `/` makes the edge answer `EDGE_MISCONFIGURED`.
-  - Matching follows design Decision 8: the raw URI is checked for `%2F`, `%5C` and dot segments before parsing. A prefix entry needs `https:`, the default port, the exact host, and a path starting with the prefix plus at least one more character.
+  - Match a prefix entry per design Decision 8: `https:`, no username or password, default port, parsed hostname exactly the host, parsed pathname exactly `/prefix/<segment>` with `<segment>` 1–200 characters of `[A-Za-z0-9_-]`, empty search and hash, and the raw URI containing that pathname literally. That catches `\`, `..` and `%2e%2e`, which WHATWG parsing rewrites.
   - Extend `DEFAULT_REDIRECT_HOSTS` with the six Google prefixes.
   - Keep the provider cache keyed by the parsed entries.
+  - Never set `clientIdMetadataDocumentEnabled`.
 - [ ] 4.2 Tests in `test/e2e/edge.test.mjs`:
-  - *Prefix entry matched exactly*, on an edge started with that variable
+  - *Prefix entry matched exactly*: every listed URI, on an edge started with that variable
   - *Wildcard configuration refused*
   - *Gemini registers its six redirects*, including the consent page
-  - *Other Google-hosted pages refused*
+  - *Other Google-hosted pages refused*: also assert the authorization server metadata doesn't advertise Client ID Metadata Documents, and that `/authorize` with an `https://` URL as `client_id` is refused
 
   Keep *Unlisted redirect host* passing.
 - [ ] 4.3 Update the docs:
@@ -120,17 +148,24 @@ network-free:
   - title (or the id's last segment with hyphens as spaces), then keywords round by round, within 1024 code points, with skipped names reported by hub id
   - body: a YAML table, the `get_context` tool and the launcher `context <hub>` command, `browse_hub` and `search_context`, a note that inbox notes are unreviewed, and the workspace line
   - Agent Skills frontmatter keys only
-- [ ] 5.3 In `lib/repos.mjs` `generatedSkills`, also render `my-hubs` when the workspace has a hub, and remove it when it has none. Extend `isRoutingName`, or add a check for generated names, so stale-skill removal covers it. `skippedNames` includes it. `list_addons` reports it as generated. Make the `sync_repos` description and the `repos sync` help say it rebuilds both skills.
+- [ ] 5.3 In `lib/repos.mjs` `generatedSkills`, also render `my-hubs` when the workspace has a hub, and remove it when it has none. Add `isGeneratedName` (routing names plus `my-hubs`) and `generatedSkillNames(listing, hubs)`, and use them at every call site:
+  - stale-skill removal in `generatedSkills`
+  - `lib/install.mjs:1596`, the check whether another workspace owns an installed skill
+  - `lib/install.mjs:1770`
+  - `lib/operations.mjs:123` (`list_addons` generated names)
+  - `lib/operations.mjs:195` (`setup_repos` next step)
+
+  `skippedNames` includes `my-hubs`. Make the `sync_repos` description and the `repos sync` help say it rebuilds both skills.
 - [ ] 5.4 Tests:
   - `test/e2e/agents.test.mjs`: *Install the topic skill*, *Topic names reach the description* (frontmatter rules for both agents) and *Too many topic names*
   - `test/e2e/workspace.test.mjs` or `navigate.test.mjs`: *Hub with a title and keywords* and *Invalid hub names*
 
   Check that `Harness discovery checks` still finds `my-repos`.
-- [ ] 5.5 Update `docs/format.md` (the optional manifest fields) and the help topics `knowledge.md` and `addons-and-install.md` (the `my-hubs` skill).
+- [ ] 5.5 Update `docs/format.md` (the optional manifest fields, their character rule, and that cores older than this release reject a `hub.json` using them, so a teammate on an older core can't fetch such a mount: upgrade the core before adding them to a shared hub), the release notes for the release that ships this (`docs/release.md` flow), and the help topics `knowledge.md` and `addons-and-install.md` (the `my-hubs` skill).
 
 ## 6. Before archive
 
 - [ ] 6.1 `openspec validate mention-anywhere --strict` and `node bin/hub.mjs specs archive --rehearse` are clean.
 - [ ] 6.2 `reconcile-change` against the merged slices.
-- [ ] 6.3 An independent output review of each slice: security for 1, 2 and 4, graded against the trust model in design.md.
-- [ ] 6.4 Live check (owner, after slice 4 deploys): connect the Gemini app to a deployed edge, record the `wrangler tail` registration and the redirect URIs actually sent, and adjust the defaults if they differ from Google's guide.
+- [ ] 6.3 An independent output review of each slice: security for hardened-clone, clone-on-open, clone-on-open-mcp and gemini-redirects, graded against the trust model in design.md.
+- [ ] 6.4 Live check (owner, after gemini-redirects deploys): connect the Gemini app to a deployed edge, record the `wrangler tail` registration and the redirect URIs actually sent, and confirm the one-segment rule holds; widen it there (never to a wildcard) if Gemini sends more.

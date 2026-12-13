@@ -74,7 +74,7 @@ permission is the person's existing, deliberate opt-in for MCP writes. So:
   can run the CLI `repos open`, which clones, and the routing skill says so.
 - `clone` false: exactly today's result.
 
-`execute()` passes `selection.allowWrite` to the run function. No new operation flag is
+`execute()` passes `selection.allowWrite` to the run function. This is its own slice (`clone-on-open-mcp`), after the CLI slice, so each one stays small. No new operation flag is
 needed: the gate is per call, inside `open_repo`.
 
 ### 3. Mounted repositories are never auto-cloned
@@ -104,34 +104,55 @@ On top of that:
   already clones those for workspace hubs, and mounts can't register them. `http://` and
   `git://` are unauthenticated plaintext, so they are refused for auto-clone with code
   `CLONE_REFUSED`, reason `transport`. Explicit `repos clone` keeps cloning them.
-- **One hardened invocation** (`hardenedClone` in `lib/repos.mjs`), used by both
-  `repos clone` and open:
+- **One hardened invocation** (`hardenedClone` in `lib/repos.mjs`), used by `repos clone`,
+  `repos setup` and open. The transport rule is enforced with `GIT_ALLOW_PROTOCOL` in the
+  clone's environment:
+  - It is always set, overwriting any inherited value. `gitEnvironment()` passes an
+    inherited one through today, so `hardenedClone` replaces it explicitly.
+  - Its value is `https:ssh`, plus `:file` for a workspace hub's local or `file:` upstream,
+    plus `:http:git` for an explicit `repos clone` or `repos setup` only.
 
   ```
+  GIT_ALLOW_PROTOCOL=https:ssh[:file][:http:git] \
   git -c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always
-      [-c protocol.file.allow=always   # workspace local/file upstream only]
-      [-c protocol.http.allow=always -c protocol.git.allow=always   # explicit repos clone only]
+      [-c protocol.file.allow=always] [-c protocol.http.allow=always -c protocol.git.allow=always]
       -c core.hooksPath=<null device> -c submodule.recurse=false
       clone --quiet --no-recurse-submodules -- <upstream> <destination>
   ```
 
-  Command-line `-c` overrides user config, so `ext` and `fd` are always refused, even if
-  a user's `insteadOf` rewrites to them. The environment is
-  `gitEnvironment({ keepConfig: true })`, the existing rule for git that contacts a
-  remote, which keeps the user's credential helpers, `insteadOf` and SSH settings. It also
-  sets `GIT_TERMINAL_PROMPT=0` and closes stdin. With hooks off, a template
-  `post-checkout`, or a global `core.hooksPath`, never runs during the clone. `sealedGit`
-  can't be used here: it seals out the user's config, which a clone needs for
-  credentials. Its spirit is kept by forcing the dangerous settings off on the command
-  line.
+  Per-protocol configuration (`protocol.<name>.allow`) takes precedence over
+  `protocol.allow` wherever it is set, user config included. So the `-c` flags alone
+  don't refuse `ext` when a user's global config says `protocol.ext.allow=always`. The
+  plan reviewer reproduced this: an `insteadOf` rewrite to `ext::sh -c …` ran its command
+  under the first draft's flags. When `GIT_ALLOW_PROTOCOL` is set, git allows only the
+  protocols it lists and ignores every `protocol.*.allow` setting. That refuses:
+  - `ext` and `fd`
+  - any custom `foo::` remote helper, even with `protocol.foo.allow=always`
+  - an `insteadOf` rewrite from https to a local path, unless `file` is listed
 
-  An `insteadOf` rewrite to `http`, `git` or `file` makes an auto-clone fail with
-  `CLONE_FAILED` rather than quietly use a weaker transport. The docs say so.
-- **SSH prompts.** Closing stdin and setting `GIT_TERMINAL_PROMPT=0` stop git's own
-  prompts. ssh can still open `/dev/tty` for a passphrase or a host-key question. The
+  The `-c` flags stay as defence in depth.
+
+  The environment is otherwise `gitEnvironment({ keepConfig: true })`, the existing rule
+  for git that contacts a remote. It keeps the user's credential helpers, `insteadOf` and
+  SSH settings. With hooks off, neither a template `post-checkout` nor a global
+  `core.hooksPath` runs during the clone. `sealedGit` can't do the clone, because it
+  seals out the user's config, which credentials need.
+
+  An `insteadOf` rewrite to a transport the variable doesn't list makes the clone fail
+  with `CLONE_FAILED`, reason `git failed`, rather than quietly use that transport. The
+  docs say so.
+- **No prompts during clone on open.** Clone on open sets:
+  - `GIT_TERMINAL_PROMPT=0`
+  - `GCM_INTERACTIVE=never`, which stops Git Credential Manager's dialogs
+  - `-c credential.interactive=false` (git 2.46 and later; older versions ignore it)
+  - stdin closed
+
+  ssh can still open `/dev/tty` for a passphrase or a host-key question. The
   implementation sets `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` only when neither
   `GIT_SSH_COMMAND` nor `core.sshCommand` is set, so a user's own SSH command is never
-  replaced. That case is documented as the user's responsibility.
+  replaced. That case is documented as the user's responsibility. An explicit
+  `repos clone`, run by a person, keeps today's prompting: changing it would break
+  password-prompt users and isn't needed for safety.
 
 ### 5. Default destination, adoption, failure, and no partial state
 
@@ -156,8 +177,12 @@ On top of that:
 - **A process killed mid-clone** can leave a partial directory. On the next open it
   fails the adoption check (no resolvable HEAD, or not the top), so the result is refused
   with `DESTINATION_EXISTS` and the person removes it. The docs state this.
-- **Recording**: open records only after a successful clone. If recording fails, the
-  clone stays, the error is reported, and the next open adopts it.
+- **Recording**: open records only after a successful clone. If recording fails (for
+  example, `.state` isn't writable), the clone stays and open fails with the write error.
+  The next open adopts the clone with `clone.status: "recorded"`. Scenario: *Recording
+  fails, then adoption*.
+- **A destination name that isn't one safe segment**, such as an upstream path ending in
+  `/..`, is refused before anything is created. Scenario: *Unsafe destination name*.
 - **Two opens at once**: one clones; the other sees the destination exists and returns
   refused `DESTINATION_EXISTS` while the clone is incomplete. This is acceptable. No lock
   is added.
@@ -180,6 +205,11 @@ toward the 8 KiB budget like the others.
 The clone timeout stays 10 minutes, as in `repos clone`. MCP clients may time out
 first. The docs say so and point to the CLI for large repositories.
 
+`open_repo` stays a read in the operations table, and `execute()` runs a read a second
+time when a mount's pin moved during it. A clone that completed in the first run is then
+adopted (`recorded`) by the second, never cloned twice. A mounted repository is refused
+in both runs. This is harmless, and the code comment says so.
+
 ### 7. Inbox: three states, workspace hubs by default
 
 `includeInbox` becomes optional, with no default in the schema:
@@ -195,6 +225,31 @@ false. `maps behaviors --inbox` is unchanged.
 
 A mounted inbox is someone else's unreviewed notes. Feeding it into every read by default
 would put the least-trusted text in front of the agent unasked.
+
+**A malformed workspace inbox doesn't break default reads.** Today `notePaths` throws
+`INVALID_INBOX` for any entry that isn't a note, such as a Finder `.DS_Store`, or
+`PATH_ESCAPE` for a symlinked inbox, and only mounts catch it. With the inbox included by
+default, either would fail every `search_context` and that hub's `get_context`. So:
+
+- With `includeInbox` omitted, a workspace inbox that can't be read as a directory of
+  notes is skipped, with a warning naming the hub and the problem.
+- With `includeInbox: true`, the hard error stays, as today.
+- `validate` still fails on it.
+- `capture_note` still refuses a symlinked inbox.
+
+**A smaller budget when the inbox wasn't asked for.** The default read happens on every
+`get_context`, including over the internet-facing edge, and a note can be 64 KiB. With
+`includeInbox` omitted, the `inbox` block is bounded to 16 KiB of note content:
+
+- newest first, at most 20 notes
+- a note that doesn't fit whole is left out, never cut
+- `total`, `truncated`, and `next` naming `browse_hub` on `inbox` so the agent can
+  reach the rest
+
+Each note carries `generatedBy` and `capturedAt` from its frontmatter's `generated`, so
+the agent can see who wrote it and when. With `includeInbox: true`, the budget stays
+today's 128 KiB `MAX_OUTPUT`. Search results are bounded per match already: a 240-byte
+snippet, 50 results.
 
 **Marking.** Inbox items already carry `inbox: true`, and `get_context` already returns
 them in a separate `inbox: { status: "unreviewed", … }`. Every inbox item in search,
@@ -241,12 +296,22 @@ The hosts are shared `googleusercontent.com` names, so the rule is exact on ever
 Google documents:
 
 - The allowlist accepts two entry forms. A bare `host` keeps today's meaning: the URI's
-  hostname equals it. A `host/prefix/` entry matches only an `https:` URI whose hostname
-  equals `host` exactly, whose port is default, and whose pathname starts with `/prefix/`
-  and holds at least one more character.
-- A URI is refused under any entry when its pathname has an encoded `/` or `\`
-  (`%2F`, `%5C`, any case), or when its raw form differs from the parsed one in path
-  dot-segments. So `/r/../x` is refused, not normalized into a match.
+  hostname equals it.
+- A `host/prefix/` entry matches only when all of these hold:
+  - the scheme is `https:`, with no userinfo and the default port;
+  - the parsed hostname equals `host` exactly, so a trailing-dot `host.` or a subdomain
+    fails, while an uppercase host matches because the parser lowercases it;
+  - the parsed pathname is exactly `/prefix/<segment>`, where `<segment>` is 1–200
+    characters of `[A-Za-z0-9_-]`;
+  - there is no query or fragment.
+- The raw URI string must also contain that same pathname literally. The WHATWG parser
+  rewrites `\` to `/` and resolves `..`, `%2e%2e` and similar, so a URI such as
+  `/r/../x` or `/r/%2e%2e/x` differs from its parsed form and is refused, not
+  normalized into a match. `%2F` and `%5C` fail the segment rule.
+- Restricting what follows the prefix to one segment is stricter than Google's `*`. It
+  fits the documented example, `user_bound_custom-mcp-<hex>`, and the live check (task
+  6.4) confirms it. If Gemini sends anything wider, the rule is widened there, never
+  replaced by a wildcard.
 - Wildcards are never accepted in configuration. `*` in an entry makes it invalid and
   the edge reports `EDGE_MISCONFIGURED`.
 - `DEFAULT_REDIRECT_HOSTS` becomes:
@@ -256,6 +321,13 @@ Google documents:
     `oauth-redirect-test.googleusercontent.com`
 - `ALLOWED_REDIRECT_HOSTS` keeps replacing the default when set, so a deployment can drop
   the sandbox and test hosts.
+
+**Client ID Metadata Documents stay off.** `@cloudflare/workers-oauth-provider` 1.2.3
+supports them behind `clientIdMetadataDocumentEnabled`, which defaults to off, and the
+edge never sets it. A client identified by such a document never passes through
+`clientRegistrationCallback`, so it would bypass this allowlist. Enabling it would need
+the same matching applied to those clients. A test asserts that the edge's metadata
+doesn't advertise these documents and that a URL `client_id` is refused at `/authorize`.
 
 **Residual risk.** A path prefix on Google's relay can't tell this person's Gemini from
 an attacker's own Gemini connector, just as `claude.ai` can't tell Claude accounts apart.
@@ -276,8 +348,22 @@ The smallest change that routes topic mentions:
   untouched. Hubs are few, so one description of at most 1024 code points suffices, and
   no shards are needed.
 - **Names**: optional `hub.json` fields `title` (at most 80 code points) and `keywords`
-  (at most 20 strings, each at most 60), validated like Repository names. Without a
+  (at most 20 strings, each at most 60), validated like Repository names. They may hold no
+  control or format character, newline or backtick, which is the rule that keeps
+  mounted names from adding lines or frontmatter keys to the routing skill. Without a
   `title`, the hub's id's last segment is used, with hyphens as spaces.
+- **Call sites that must learn `my-hubs`**, besides `generatedSkills`:
+  - `lib/install.mjs:1596`, the check whether another workspace owns an installed skill,
+    which filters by `isRoutingName`
+  - `lib/install.mjs:1770`
+  - `lib/operations.mjs:123` (`list_addons` generated names) and `:195` (the
+    `setup_repos` next step), both calling `routingSkillNames`
+
+  A `generatedSkillNames(root)` that covers both skills replaces these direct uses.
+- **Older cores**: `hub.json` is strict (`lib/hubs.mjs:40`), so a teammate on an older
+  core can't validate or read a workspace or mount whose manifest uses `title` or
+  `keywords`. `docs/format.md` and the release notes say so: upgrade the core before
+  adding them to a shared hub.
 - **Description**: `Use when the user mentions one of their own topics or areas of
   activity: <title> (<keyword>, …); …. Reads that hub's curated context and notes instead
   of guessing.` Titles are added in hub id order, then keywords round by round, as
@@ -326,6 +412,16 @@ destination is inside it. No test-only switch exists.
 - a nonexistent local path, which gives `not found`
 - `https://127.0.0.1:1/team/orchard` (connection refused on loopback), which gives
   `network error`
+
+**"Git never ran".** A failed clone cleans up after itself, so an empty destination
+proves nothing. The mounted and plaintext refusals are proven with a logging `git`
+shim. `fakeCli` from `test/e2e/support/platform.mjs` writes a script, placed first on
+the test's `PATH`, that appends its arguments to a log and then runs the real git. The
+shim belongs to the test harness only. The test asserts the log has no `clone`.
+
+**Recording failure** makes `.state` read-only after it holds a valid record. That test
+is `posixOnly`, since a directory's mode doesn't stop writes on Windows, and is listed
+in docs/testing.md.
 
 **Hooks.** A global `init.templateDir` with a `post-checkout` hook, and a global
 `core.hooksPath`, set in the test's `GIT_CONFIG_GLOBAL`, each write a marker that must

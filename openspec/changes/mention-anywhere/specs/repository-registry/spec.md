@@ -26,15 +26,23 @@ The routing skill's body SHALL tell agents to work in a repository's recorded pa
 ## ADDED Requirements
 
 ### Requirement: Hardened clone
-Every clone (`repos clone`, `repos setup`, clone on open) SHALL run git with `--` before the upstream, hooks and submodule recursion off, no prompts, and an explicit protocol allowlist: https and ssh always, file only for a workspace hub's local upstream, http and git only for an explicit clone, never ext or fd, whatever the user's config rewrites to.
+Every clone (`repos clone`, `repos setup`, clone on open) SHALL run git with `--` before the upstream, hooks and submodule recursion off, and `GIT_ALLOW_PROTOCOL` set over any inherited value to https and ssh, adding file only for a workspace hub's local upstream and http and git only for an explicit clone, so no other transport or remote helper runs whatever the user's config allows.
 
 #### Scenario: No hook runs during a clone
-- **WHEN** the user's global git config sets an `init.templateDir` with a `post-checkout` hook and a `core.hooksPath` hook, each writing a marker, and a caller runs `repos clone` and `repos open` for workspace repositories with local bare upstreams
+- **WHEN** the user's global git config sets an `init.templateDir` with a `post-checkout` hook and a `core.hooksPath` hook, each writing a marker, and a caller runs `repos clone` for one workspace repository with a local bare upstream and `repos setup --clone` for another
 - **THEN** both clones succeed and no marker file exists
 
 #### Scenario: A rewrite to ext is refused
-- **WHEN** the user's global git config sets `protocol.ext.allow=always` and rewrites a registered https upstream to an `ext::` command that writes a marker, through `url.<base>.insteadOf`, and a caller runs `repos clone` for it
-- **THEN** the clone fails with `CLONE_FAILED`, no marker file exists, and nothing is recorded or left at the destination
+- **WHEN** the user's global git config sets `protocol.ext.allow=always` and `protocol.foo.allow=always`, rewrites one registered https upstream to an `ext::` command and another to a `foo::` remote helper on `PATH`, each writing a marker, through `url.<base>.insteadOf`, and a caller runs `repos clone` for each
+- **THEN** both clones fail with `CLONE_FAILED`, no marker file exists, and nothing is recorded or left at either destination
+
+#### Scenario: A rewrite to a local path is refused
+- **WHEN** the user's global git config sets `protocol.file.allow=always` and rewrites a registered https upstream to a local bare repository, and a caller runs `repos clone` for it
+- **THEN** the clone fails with `CLONE_FAILED` and nothing is recorded or left at the destination
+
+#### Scenario: Explicit clone keeps plaintext transports
+- **WHEN** a workspace repository's upstream is `http://127.0.0.1:1/team/orchard` and a caller runs `repos clone` for it
+- **THEN** it fails with `CLONE_FAILED` and reason `network error`, showing git attempted the transport rather than refusing it
 
 #### Scenario: Command-like resources never register
 - **WHEN** a workspace hub's Repository concept has resource `ext::sh -c touch% marker` or one starting with `-`, and a caller runs `validate` and `repos open` with its title
