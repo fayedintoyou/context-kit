@@ -26,7 +26,7 @@ The routing skill's body SHALL tell agents to work in a repository's recorded pa
 ## ADDED Requirements
 
 ### Requirement: Hardened clone
-Every clone (`repos clone`, `repos setup`, clone on open) SHALL run git with `--` before the upstream, hooks and submodule recursion off, and `GIT_ALLOW_PROTOCOL` set over any inherited value to https and ssh, adding file only for a workspace hub's local upstream and http and git only for an explicit clone, so no other transport or remote helper runs whatever the user's config allows.
+Every repository clone (`repos clone`, `repos setup`, clone on open; not the workspace clone in `setup --from`) SHALL run git with `--` before the upstream, hooks and submodule recursion off, and `GIT_ALLOW_PROTOCOL` set over any inherited value to https and ssh, adding file only for a workspace hub's local upstream and http and git only for an explicit clone, so no other transport or remote helper runs whatever the user's config allows.
 
 #### Scenario: No hook runs during a clone
 - **WHEN** the user's global git config sets an `init.templateDir` with a `post-checkout` hook and a `core.hooksPath` hook, each writing a marker, and a caller runs `repos clone` for one workspace repository with a local bare upstream and `repos setup --clone` for another

@@ -64,7 +64,7 @@ clone attempt and `clone.status: "refused"`, code `DESTINATION_EXISTS`.
 read-only stdio server, and stays `localOnly`, so HTTP never offers it. That is
 unchanged and tested.
 
-A clone writes: a directory under home, and `.state/checkouts.json`. The server's write
+A clone writes: a directory under home, `.state/checkouts.json`, and a refresh of the generated skills in the agents' skill folders (until now only `cliOnly` operations such as `sync_repos` and `clone_repo` wrote there; the security review in 6.3 grades this). The server's write
 permission is the person's existing, deliberate opt-in for MCP writes. So:
 
 - `clone` true on a server started with `--allow-write`: open clones under the same
@@ -149,7 +149,7 @@ On top of that:
 
   ssh can still open `/dev/tty` for a passphrase or a host-key question. The
   implementation sets `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` only when neither
-  `GIT_SSH_COMMAND` nor `core.sshCommand` is set, so a user's own SSH command is never
+  `GIT_SSH_COMMAND`, `GIT_SSH` nor `core.sshCommand` is set, so a user's own SSH command is never
   replaced. That case is documented as the user's responsibility. An explicit
   `repos clone`, run by a person, keeps today's prompting: changing it would break
   password-prompt users and isn't needed for safety.
@@ -258,8 +258,8 @@ concepts, so their results don't grow.
 
 **Ordering and budgets**:
 
-- `get_context` keeps curated documents first, then the separate inbox block, bounded as
-  today (20 notes, `MAX_OUTPUT`).
+- `get_context` keeps curated documents first, then the separate inbox block, bounded at
+  20 notes and 16 KiB when `includeInbox` is omitted, or `MAX_OUTPUT` when it is true.
 - `search_context` scans every hub's concepts first, then the inbox notes in a second
   pass. Inbox matches can therefore never push a concept match out of the 50 results or
   the 2 MiB scan budget. This replaces the current per-hub order, where notes came at the
