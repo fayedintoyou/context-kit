@@ -18,10 +18,10 @@ repos` works anywhere (see `repositories`).
 | `addons` | `list_addons` | Available and enabled addons |
 | `list` | `list_hubs` | Hubs |
 | `validate` | `validate_hubs` | Checks every hub strictly |
-| `context <hub>` | `get_context` | A hub's curated documents (`--inbox`) |
-| `browse <hub> [dir]` | `browse_hub` | One directory (`--offset`, `--inbox`) |
-| `read <hub> <concept-id>` or `read <hub>:/<concept-id>` | `read_concept` | One concept, by ID or by a result's `ref` (`--frontmatter`, `--inbox`) |
-| `search <text>` | `search_context` | Text across concepts (`--inbox`) |
+| `context <hub>` | `get_context` | A hub's curated documents, then its newest inbox notes as unreviewed (`--no-inbox` leaves them out; `--inbox` also reads a mounted hub's) |
+| `browse <hub> [dir]` | `browse_hub` | One directory (`--offset`, `--no-inbox`, `--inbox`) |
+| `read <hub> <concept-id>` or `read <hub>:/<concept-id>` | `read_concept` | One concept, by ID or by a result's `ref` (`--frontmatter`, `--no-inbox`, `--inbox`) |
+| `search <text>` | `search_context` | Text across concepts, then inbox notes (`--no-inbox`, `--inbox`) |
 | `capture <hub> <title>` | `capture_note` | New unreviewed note from stdin (`--by`) |
 | `repos add <hub> [<upstream>]` | `add_repo` | Registers a repository in a hub (`--path`, `--alias`, `--title`, `--concept`, `--description`); MCP needs `--allow-write` and takes no path |
 | `repos` | `list_repos` | Registered repositories and local checkouts |

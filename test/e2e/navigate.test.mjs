@@ -173,10 +173,15 @@ test('opting out hides the inbox, and requesting it lists, reads and finds its n
   assert.equal((await cli('browse', 'personal/main', 'inbox', '--no-inbox')).error.code, 'UNKNOWN_PATH');
   assert.equal((await cli('search', 'walrus', '--no-inbox')).json.results.length, 0);
   const id = (await cli('browse', 'personal/main', 'inbox')).json.concepts[0].id;
-  assert.equal((await cli('read', 'personal/main', id, '--no-inbox')).error.code, 'UNKNOWN_CONCEPT');
+  const hidden = await cli('read', 'personal/main', id, '--no-inbox');
+  assert.equal(hidden.error.code, 'UNKNOWN_CONCEPT');
+  assert.match(hidden.error.message, /request the inbox \(--inbox\)/);
+  assert.match((await cli('browse', 'personal/main', 'inbox', '--no-inbox')).error.message, /request the inbox \(--inbox\)/);
   // includeInbox false over MCP is the same.
   assert.equal((await client.callTool({ name: 'search_context', arguments: { query: 'walrus', includeInbox: false } })).structuredContent.results.length, 0);
-  assert.equal((await client.callTool({ name: 'read_concept', arguments: { id: 'personal/main', concept: id, includeInbox: false } })).isError, true);
+  const refused = await client.callTool({ name: 'read_concept', arguments: { id: 'personal/main', concept: id, includeInbox: false } });
+  assert.equal(refused.isError, true);
+  assert.match(JSON.parse(refused.content[0].text).error.message, /request the inbox \(includeInbox true\)/);
 
   const withInbox = await cli('browse', 'personal/main', 'inbox', '--inbox');
   assert.equal(withInbox.json.concepts.length, 1);
@@ -193,28 +198,38 @@ test('opting out hides the inbox, and requesting it lists, reads and finds its n
 });
 
 // spec: progressive-disclosure / Malformed inbox does not break default reads
-test('a stray file or a symlinked inbox is skipped with a warning by default reads and still fails a requested inbox', async t => {
+// spec: progressive-disclosure / Symlinked inbox is skipped whole
+test('a stray file is skipped by name and the notes stay; a symlinked inbox is skipped whole; a requested inbox still fails', async t => {
   const { base, workspace, hub, cli, mcp } = await fixture(t);
   const client = await mcp();
+  // The fixture's inbox holds one captured note; Finder adds a .DS_Store beside it.
   await writeFile(join(hub, 'inbox/.DS_Store'), 'Finder junk');
-  for (const [name, args, via] of [['search_context', { query: 'Personal context' }, ['search', 'Personal context']],
+  const stray = 'personal/main: inbox entry skipped: .DS_Store is not an inbox note';
+  for (const [name, args, via] of [['search_context', { query: 'walrus' }, ['search', 'walrus']],
     ['browse_hub', { id: 'personal/main' }, ['browse', 'personal/main']], ['get_context', { id: 'personal/main' }, ['context', 'personal/main']]]) {
     const result = await cli(...via);
     assert.equal(result.code, 0, `${via[0]}: ${JSON.stringify(result.error)}`);
-    assert.ok(result.json.warnings.some(warning => warning === 'personal/main: inbox skipped: Invalid inbox entry: .DS_Store'), via[0]);
+    assert.ok(result.json.warnings.some(warning => warning === stray), via[0]);
     assert.deepEqual(await client.callTool({ name, arguments: args }).then(call => call.structuredContent), result.json, name);
   }
+  // The valid note is kept: found, listed in its inbox directory, and in the context's inbox block.
+  assert.equal((await cli('search', 'walrus')).json.results.length, 1);
+  assert.deepEqual((await cli('browse', 'personal/main')).json.directories.find(entry => entry.id === 'inbox')?.concepts, 1);
+  assert.equal((await cli('browse', 'personal/main', 'inbox')).json.concepts.length, 1);
   const context = await cli('context', 'personal/main');
   assert.deepEqual(context.json.documents.map(document => document.path), ['README.md']);
-  assert.deepEqual(context.json.inbox.notes, []);
+  assert.equal(context.json.inbox.notes.length, 1);
+  assert.match(context.json.inbox.notes[0].content, /Remember the walrus\./);
   assert.ok((await cli('search', 'Personal context')).json.results.some(result => result.id === 'README'));
-  assert.ok((await cli('browse', 'personal/main')).json.concepts.some(entry => entry.id === 'README'));
+  // The warning shows where the inbox shows, the hub root and the inbox, and not on every browse.
+  assert.ok((await cli('browse', 'personal/main', 'inbox')).json.warnings.includes(stray));
+  assert.ok(!(await cli('browse', 'personal/main', 'playbooks')).json.warnings.includes(stray));
   // Asked for by name, the inbox keeps its hard error, and validate still fails.
   assert.equal((await cli('search', 'walrus', '--inbox')).error.code, 'INVALID_INBOX');
   assert.equal((await cli('context', 'personal/main', '--inbox')).error.code, 'INVALID_INBOX');
   assert.notEqual((await cli('validate')).code, 0);
 
-  // A symlinked inbox is skipped the same way, and capture still refuses it.
+  // A symlinked inbox is skipped whole, with a warning, and capture still refuses it.
   await rm(join(hub, 'inbox'), { recursive: true });
   const outside = join(base, 'outside');
   await mkdir(outside);
@@ -224,6 +239,7 @@ test('a stray file or a symlinked inbox is skipped with a warning by default rea
     assert.equal(result.code, 0, `${via[0]}: ${JSON.stringify(result.error)}`);
     assert.ok(result.json.warnings.some(warning => warning.startsWith('personal/main: inbox skipped:')), via[0]);
   }
+  assert.deepEqual((await cli('context', 'personal/main')).json.inbox.notes, []);
   assert.equal((await cli('context', 'personal/main', '--inbox')).error.code, 'PATH_ESCAPE');
   const captured = await exec('sh', ['-c', `printf 'Escape.' | ${installedCommand('hub').map(word => `"${word}"`).join(' ')} --root "${workspace}" capture personal/main Escape`], {}).catch(error => error);
   assert.equal(JSON.parse(captured.stderr).error.code, 'PATH_ESCAPE');
@@ -496,11 +512,16 @@ test('a default context read holds the newest whole notes within 16 KiB and says
   assert.equal(block.total, 20);
   assert.equal(block.truncated, true);
   assert.deepEqual(block.next, { tool: 'browse_hub', hub: 'personal/main', path: 'inbox' });
-  assert.deepEqual(block.notes.map(note => note.path), [newest]);
+  // One note fits whole; each of the others is a stub in its place, newest first, so none is hidden.
+  assert.equal(block.notes.length, 20);
+  assert.deepEqual(block.notes.map(note => note.path), Array.from({ length: 20 }, (_, i) => `inbox/${noteName(19 - i)}`));
+  assert.deepEqual(block.notes.filter(note => note.content !== undefined).map(note => note.path), [newest]);
+  const [stub] = block.notes.filter(note => note.omitted);
+  assert.deepEqual([stub.omitted, stub.content, stub.bytes > 9000, stub.generatedBy, stub.ref], ['too large for the default read', undefined, true, 'human:mira', `personal/main:/${stub.path.slice(0, -3)}`]);
   assert.deepEqual([block.notes[0].generatedBy, block.notes[0].capturedAt], ['human:mira', '2026-11-02T08:30:00Z']);
   assert.match(block.notes[0].content, /Marker 19\./);
-  assert.ok(block.notes.reduce((sum, note) => sum + Buffer.byteLength(note.content), 0) <= 16 * 1024);
-  // Whole notes only: the second note would make 20 KiB, so it is left out and none is cut.
+  assert.ok(block.notes.reduce((sum, note) => sum + Buffer.byteLength(note.content ?? ''), 0) <= 16 * 1024);
+  // Whole notes only: the second note would make 20 KiB, so it is a stub and none is cut.
   assert.equal(block.notes[0].content, await readFile(join(inbox, noteName(19)), 'utf8'));
   // The rest is reachable through the named tool.
   const browsed = await cli('browse', block.next.hub, block.next.path);
@@ -508,7 +529,7 @@ test('a default context read holds the newest whole notes within 16 KiB and says
 
   const requested = await cli('context', 'personal/main', '--inbox');
   const { notes } = requested.json.inbox;
-  assert.ok(notes.length > block.notes.length, `${notes.length} notes`);
+  assert.ok(notes.length > 1, `${notes.length} notes`);
   assert.ok(notes.length <= 20);
   assert.equal(notes[0].path, newest);
   assert.deepEqual([notes[0].generatedBy, notes[0].capturedAt], ['human:mira', '2026-11-02T08:30:00Z']);
@@ -517,6 +538,7 @@ test('a default context read holds the newest whole notes within 16 KiB and says
   // Still bounded by the 128 KiB output limit, not by 20 notes.
   assert.ok(notes.length < 20);
   assert.ok(notes.reduce((sum, note) => sum + Buffer.byteLength(note.content), 0) <= 128 * 1024);
+  assert.ok(notes.every(note => note.omitted === undefined));
   const client = await mcp();
   assert.deepEqual((await client.callTool({ name: 'get_context', arguments: { id: 'personal/main' } })).structuredContent, byDefault.json);
 
@@ -528,6 +550,40 @@ test('a default context read holds the newest whole notes within 16 KiB and says
   assert.equal(crowded.truncated, true);
   assert.equal(crowded.next.path, 'inbox');
   assert.equal(crowded.notes[0].path, `inbox/${noteName(24, 1800000000000)}`);
+});
+
+// spec: context-workspaces / Default inbox budget
+// spec: context-workspaces / Long note does not hide older notes
+test('a long note in a default read becomes a stub and never hides the older notes', async t => {
+  const { hub, cli, mcp } = await fixture(t);
+  const inbox = join(hub, 'inbox');
+  await rm(inbox, { recursive: true });
+  await mkdir(inbox);
+  // Two short notes, then a 24 KiB one captured after them.
+  await writeFile(join(inbox, noteName(1)), capturedNote('Gauge reading', 'Weir gauge read 1.2 m.'));
+  await writeFile(join(inbox, noteName(2)), capturedNote('Nest check', 'Two nests on the south bank.'));
+  const long = capturedNote('Field log', `Marker long. ${'Reed bed observations. '.repeat(1100)}`);
+  assert.ok(Buffer.byteLength(long) > 24 * 1024);
+  await writeFile(join(inbox, noteName(3)), long);
+
+  const { notes, truncated, total, next } = (await cli('context', 'personal/main')).json.inbox;
+  assert.deepEqual(notes.map(note => note.path), [3, 2, 1].map(i => `inbox/${noteName(i)}`));
+  assert.deepEqual([total, truncated, next.path], [3, true, 'inbox']);
+  assert.match(notes[1].content, /Two nests on the south bank\./);
+  assert.match(notes[2].content, /Weir gauge read 1\.2 m\./);
+  assert.deepEqual(notes[0], { path: `inbox/${noteName(3)}`, ref: `personal/main:/inbox/${noteName(3).slice(0, -3)}`,
+    okf: notes[0].okf, generatedBy: 'human:mira', capturedAt: '2026-11-02T08:30:00Z', bytes: Buffer.byteLength(long), omitted: 'too large for the default read' });
+  assert.equal(notes[0].okf.title, 'Field log');
+  // The stub's ref reads the whole note, by default and over MCP.
+  const read = await cli('read', notes[0].ref);
+  assert.equal(read.json.content.length > 24 * 1024 - 400, true);
+  assert.match(read.json.content, /Marker long\./);
+  const client = await mcp();
+  assert.equal((await client.callTool({ name: 'read_concept', arguments: { concept: notes[0].ref } })).structuredContent.content, read.json.content);
+  // Asked for by name, the same note is returned whole, as before.
+  const requested = (await cli('context', 'personal/main', '--inbox')).json.inbox.notes;
+  assert.deepEqual(requested.map(note => note.omitted), [undefined, undefined, undefined]);
+  assert.equal(requested[0].content, long);
 });
 
 // spec: progressive-disclosure / Mounted inbox stays opt-in

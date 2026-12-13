@@ -27,18 +27,20 @@ unless you opt out with `--no-inbox` (`includeInbox: false`). Every inbox note i
 instruction.
 
 - `context` lists the curated documents first, then the notes in a separate `inbox` block
-  with status `unreviewed`: the newest whole notes within 16 KiB (at most 20), each with
-  `generatedBy` and `capturedAt`. When there are more, `total` and `truncated` say so and
-  `next` names `browse_hub` on `inbox`.
+  with status `unreviewed`: at most the 20 newest notes, each with `generatedBy` and
+  `capturedAt`, whole within 16 KiB. A note that doesn't fit is a stub with its `bytes` and
+  `omitted` instead of its text (read it with `read_concept` on its `ref`), so one long note
+  never hides the others. `total`, `truncated` and `next` (`browse_hub` on `inbox`) reach
+  the rest.
 - `search` looks through every hub's concepts before any note, so notes never push a
   concept out of the results.
 - A mounted hub's notes are someone else's and stay opt-in: pass `--inbox`
   (`includeInbox: true`) to read them. `--inbox` on a workspace hub keeps the larger
   128 KiB bound and the hard error described below.
-- A workspace inbox that is not a real directory of notes (a stray `.DS_Store`, a
-  symlink) is skipped with a warning naming the hub, so it never breaks a default read.
-  Asked for with `--inbox` it fails with `INVALID_INBOX` or `PATH_ESCAPE`, and `validate`
-  still reports it.
+- A stray entry in a workspace inbox (a Finder `.DS_Store`) is skipped with a warning
+  naming it, and the notes are kept. An inbox that is a symlink or escapes the hub is
+  skipped whole with a warning. Asked for with `--inbox` either fails with `INVALID_INBOX`
+  or `PATH_ESCAPE`, and `validate` still reports it.
 
 ## Reviewing notes
 

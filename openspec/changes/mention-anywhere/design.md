@@ -231,8 +231,12 @@ would put the least-trusted text in front of the agent unasked.
 `PATH_ESCAPE` for a symlinked inbox, and only mounts catch it. With the inbox included by
 default, either would fail every `search_context` and that hub's `get_context`. So:
 
-- With `includeInbox` omitted, a workspace inbox that can't be read as a directory of
-  notes is skipped, with a warning naming the hub and the problem.
+- With `includeInbox` omitted, a stray entry that isn't a note (a Finder `.DS_Store`) is
+  left out with a warning naming it, and the valid notes are kept, since the owner's Mac
+  creates one whenever the inbox is opened in Finder. An inbox that can't be read as a
+  directory (a symlink, or one that escapes the hub) is skipped whole, with a warning
+  naming the hub and the problem. Browse names a stray entry only when it lists the hub
+  root or the inbox.
 - With `includeInbox: true`, the hard error stays, as today.
 - `validate` still fails on it.
 - `capture_note` still refuses a symlinked inbox.
@@ -242,7 +246,9 @@ default, either would fail every `search_context` and that hub's `get_context`. 
 `includeInbox` omitted, the `inbox` block is bounded to 16 KiB of note content:
 
 - newest first, at most 20 notes
-- a note that doesn't fit whole is left out, never cut
+- a note that doesn't fit whole is never cut and never hides an older note: a stub
+  (`path`, `ref`, `okf`, `generatedBy`, `capturedAt`, `bytes`, `omitted`) takes its place,
+  and `read_concept` on its `ref` reads it
 - `total`, `truncated`, and `next` naming `browse_hub` on `inbox` so the agent can
   reach the rest
 

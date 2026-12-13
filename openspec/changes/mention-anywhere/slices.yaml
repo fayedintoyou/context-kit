@@ -33,7 +33,7 @@ slices:
       - progressive-disclosure / Inbox included and marked
       - progressive-disclosure / Inbox matches come last
       - context-workspaces / Bounded context retrieval
-    paths: ["lib/operations.mjs", "lib/workspace.mjs", "lib/navigate.mjs", "bin/hub.mjs", "test/e2e/navigate.test.mjs", "test/e2e/workspace.test.mjs", "test/e2e/mcp.test.mjs", "test/e2e/remote.test.mjs", "test/e2e/mounts.test.mjs", "skills/context-kit/references/capturing.md", "skills/context-kit/references/navigating.md", "openspec/changes/mention-anywhere/**"]
+    paths: ["lib/operations.mjs", "lib/workspace.mjs", "lib/navigate.mjs", "bin/hub.mjs", "test/e2e/navigate.test.mjs", "test/e2e/workspace.test.mjs", "test/e2e/mcp.test.mjs", "test/e2e/remote.test.mjs", "test/e2e/mounts.test.mjs", "skills/context-kit/references/capturing.md", "skills/context-kit/references/navigating.md", "skills/context-kit/references/commands.md", "README.md", "openspec/changes/mention-anywhere/**"]
   - id: gemini-redirects
     title: Exact host and one-segment path-prefix redirect allowlist with Google's Gemini redirects by default, and the stale remote docs
     implements:

@@ -143,8 +143,9 @@ lives there, never in this toolkit: it pins this core in `package.json`, so
 upgrades are deliberate, and bundled skills are referenced as `kit:<name>`.
 
 `capture <hub-id> <title>` writes stdin as a new unreviewed note in that hub's
-`inbox/`, without committing. `search` and `context` include inbox notes only with
-`--inbox`. Outside an instance, select a workspace with `--root <directory>` or
+`inbox/`, without committing. `search`, `context`, `browse` and `read` include the
+workspace's own hubs' notes by default, marked unreviewed; `--no-inbox` leaves them out
+and `--inbox` adds mounted hubs' notes. Outside an instance, select a workspace with `--root <directory>` or
 `CONTEXT_KIT_ROOT`; with neither, commands read this checkout and capture is
 refused.
 
