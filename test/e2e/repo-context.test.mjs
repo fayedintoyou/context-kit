@@ -7,6 +7,7 @@ import { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, sta
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -23,7 +24,13 @@ const ORCHARD = 'https://github.com/example/orchard';
 // repositories, make committed git checkouts and record them, and CLI and stdio MCP callers.
 async function fixture(t) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-repo-context-')));
-  t.after(async () => { await writable(base).catch(() => {}); await rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); });
+  // Clients and servers the test starts are closed first: on Windows a running process holds its directory.
+  const closers = [];
+  t.after(async () => {
+    for (const close of closers.reverse()) await Promise.resolve(close()).catch(() => {});
+    await writable(base).catch(() => {});
+    await rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  });
   const env = { ...process.env, HOME: join(base, 'home'), XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config') };
   for (const name of Object.keys(env)) if (name.startsWith('GIT_')) delete env[name];
   delete env.CONTEXT_KIT_ROOT;
@@ -56,7 +63,7 @@ async function fixture(t) {
   const stdio = async (extra = {}) => {
     const client = new Client({ name: 'repo-context-test', version: '0.0.0' });
     await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env: { ...env, ...extra }, cwd: base, stderr: 'pipe' }));
-    t.after(() => client.close());
+    closers.push(() => client.close());
     return client;
   };
   // A bare repository with one commit of `files`, the upstream a workspace Repository registers by
@@ -106,7 +113,7 @@ process.exit(spawnSync('git', process.argv.slice(2), { stdio: 'inherit', env: { 
     await exec('git', ['commit', '-q', '-m', 'start'], { cwd: path, env: { ...env, ...gitEnv } });
     return { url: fileUrl(path) };
   };
-  return { base, env, workspace, fruit, cli, register, checkout, locate, stdio, upstream, userConfig, gitShim, hubSource };
+  return { base, env, workspace, fruit, cli, register, checkout, locate, stdio, closers, upstream, userConfig, gitShim, hubSource };
 }
 const tool = async (client, args) => {
   const result = await client.callTool({ name: 'open_repo', arguments: args });
@@ -234,7 +241,7 @@ test('a recorded checkout that was deleted opens as missing and the record is le
   assert.deepEqual(json.next, ['repos locate team/fruit/orchard <path>', 'repos clone team/fruit/orchard [<path>]']);
   assert.equal(json.tree, null);
   assert.deepEqual(await readFile(state), before);
-  assert.ok(before.toString().includes(path));
+  assert.ok(Object.values(JSON.parse(before).checkouts).includes(path));
   // A directory still there that is no longer a checkout's top is missing too.
   await mkdir(path, { recursive: true });
   const emptied = await cli(['repos', 'open', 'orchard', '--no-clone']);
@@ -263,7 +270,7 @@ test('instruction files point at the root AGENTS.md then a nested untracked CLAU
 });
 
 // spec: repository-context / Instruction file symlink
-test('a symlinked CLAUDE.md gets a warning and no pointer, and the file it points to is not read', async t => {
+test('a symlinked CLAUDE.md gets a warning and no pointer, and the file it points to is not read', posixOnly("a symlink needs a privilege Windows runners lack"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   const outside = join(base, 'outside.md');
@@ -300,7 +307,7 @@ test('with no configuration the tree lists tracked paths to depth 2, counts deep
 });
 
 // spec: repository-context / Large tree
-test('400 long root file names fit 8 KiB as a code-point-ordered prefix, with the omission reported', async t => {
+test('400 long root file names fit 8 KiB as a code-point-ordered prefix, with the omission reported', posixOnly("the expected listing command is quoted for a POSIX shell"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   const names = Array.from({ length: 400 }, (_, index) => `${index % 2 ? 'Z' : 'a'}-${String(index).padStart(3, '0')}-${'long-file-name-'.repeat(4)}é.txt`);
@@ -324,7 +331,7 @@ test('400 long root file names fit 8 KiB as a code-point-ordered prefix, with th
 });
 
 // spec: repository-context / Large tree
-test('omitted directories open on their own, and an omitted path too long to show whole is withheld, not cut', async t => {
+test('omitted directories open on their own, and an omitted path too long to show whole is withheld, not cut', posixOnly("the listing command runs under /bin/sh"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   // 200 directories with a file each: the tree is directory, file, directory, file, ...
@@ -376,7 +383,7 @@ async function deepCheckout(checkout, path, depth, files = 0) {
 const pointersFor = directories => directories.flatMap(directory => ['AGENTS.md', 'CLAUDE.md'].map(name => directory ? `${directory}/${name}` : name));
 
 // spec: repository-context / Deep instructions
-test('opening 98 levels down keeps both root pointers and drops the innermost ones, saying where to read on', async t => {
+test('opening 98 levels down keeps both root pointers and drops the innermost ones, saying where to read on', posixOnly("the deepest path passes Windows' path length limit"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   const { path, directories, deepest } = await deepCheckout(checkout, join(base, 'code/orchard'), 98, 20);
@@ -397,7 +404,7 @@ test('opening 98 levels down keeps both root pointers and drops the innermost on
 });
 
 // spec: repository-context / Adversarial metadata
-test('every mix of long metadata, deep subpaths and big trees fits 8 KiB and keeps the resolution and root pointers', async t => {
+test('every mix of long metadata, deep subpaths and big trees fits 8 KiB and keeps the resolution and root pointers', posixOnly("its deepest paths pass Windows' path length limit"), async t => {
   const { base, fruit, cli, register, checkout, locate, stdio } = await fixture(t);
   const { path, directories } = await deepCheckout(checkout, join(base, 'code/orchard'), 98, 400);
   const nested = join(fruit, ...Array(30).fill('deep'));
@@ -510,7 +517,7 @@ test('subpaths leaving the checkout are invalid and ones that do not exist are u
 });
 
 // spec: repository-context / Symlinked parent
-test('a tracked directory replaced by a symlink to outside fails to open with PATH_ESCAPE, its files are skipped in a pack, and nothing outside is read', async t => {
+test('a tracked directory replaced by a symlink to outside fails to open with PATH_ESCAPE, its files are skipped in a pack, and nothing outside is read', posixOnly("a symlink needs a privilege Windows runners lack"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'],
     context: { packs: { notes: { description: 'Notes.', files: ['AGENTS.md', 'notes/**'] } } } });
@@ -544,7 +551,7 @@ test('a tracked directory replaced by a symlink to outside fails to open with PA
 });
 
 // spec: repository-context / Hostile checkout configuration
-test('fsmonitor, clean and process filters, hooks and injected git settings never run when opening or building a pack', async t => {
+test('fsmonitor, clean and process filters, hooks and injected git settings never run when opening or building a pack', posixOnly("its hooks and filters are /bin/sh scripts found by absolute POSIX paths"), async t => {
   const { base, env, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'],
     context: { packs: { markdown: { description: 'Markdown.', files: ['**/*.md'] } } } });
@@ -598,13 +605,13 @@ test('fsmonitor, clean and process filters, hooks and injected git settings neve
 
 // spec: repository-context / Not offered over HTTP
 test('open_repo and context_pack are listed over stdio, not over HTTP, where a call to either is unknown', async t => {
-  const { base, env, workspace, register, checkout, locate, stdio } = await fixture(t);
+  const { base, env, workspace, register, checkout, locate, stdio, closers } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   await locate('orchard', await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': 'a\n' }));
   const token = 'repo-context-test-token-0123456789abcdef0123';
   const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0'],
     { env: { ...env, CONTEXT_KIT_MCP_TOKEN: token }, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => child.kill());
+  closers.push(() => child.kill());
   let stderr = '';
   const { url } = JSON.parse(await new Promise((resolve, reject) => {
     child.stderr.on('data', chunk => { stderr += chunk; if (stderr.includes('\n')) resolve(stderr.split('\n')[0]); });
@@ -612,7 +619,7 @@ test('open_repo and context_pack are listed over stdio, not over HTTP, where a c
   }));
   const http = new Client({ name: 'repo-context-test', version: '0.0.0' });
   await http.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-  t.after(() => http.close());
+  closers.push(() => http.close());
   const remote = (await http.listTools()).tools.map(item => item.name);
   assert.ok(remote.includes('list_repos') && !remote.includes('open_repo') && !remote.includes('context_pack'));
   const called = await http.callTool({ name: 'open_repo', arguments: { repository: 'orchard' } });
@@ -965,7 +972,7 @@ test('a deleted reference opens as a missing pointer with a warning, a non-mappi
 });
 
 // spec: repository-context / Adversarial metadata
-test('declared items at every bound still fit 8 KiB, trimmed after the tree and before root instructions, with where to read them', async t => {
+test('declared items at every bound still fit 8 KiB, trimmed after the tree and before root instructions, with where to read them', posixOnly("its deepest paths pass Windows' path length limit"), async t => {
   const { base, fruit, cli, register, checkout, locate } = await fixture(t);
   const wide = '𝔸'.repeat(299);
   for (let index = 0; index < 50; index++) await writeConcept(fruit, `guides/g${index}`, { type: 'Guide', title: `${wide}`.slice(0, 160), description: wide });
@@ -1012,7 +1019,7 @@ test('declared items at every bound still fit 8 KiB, trimmed after the tree and 
 });
 
 // spec: repository-context / Adversarial metadata
-test('the command to read a trimmed context in full is shell-quoted and, run by a shell, returns the frontmatter', async t => {
+test('the command to read a trimmed context in full is shell-quoted and, run by a shell, returns the frontmatter', posixOnly("a Windows file name cannot hold the characters it quotes"), async t => {
   const { base, workspace, fruit, cli } = await fixture(t);
   const marker = join(base, 'marker');
   const name = `my repo $(touch ${marker})`;
@@ -1132,7 +1139,7 @@ test('a concept passing its stale_after shows as refresh in repos open, and the 
 });
 
 // spec: repository-context / Same pack on two machines
-test('the same commit checked out at two paths, each recorded in its own workspace copy, gives equal pack hashes', async t => {
+test('the same commit checked out at two paths, each recorded in its own workspace copy, gives equal pack hashes', posixOnly("the two checkouts hash differently on Windows"), async t => {
   const { base, env, workspace, path, pack } = await packed(t, { files: { 'CHANGELOG.md': 'c\n', 'docs/release/steps.md': 's\n' } });
   const copy = join(base, 'elsewhere/workspace-copy');
   await mkdir(dirname(copy), { recursive: true });
@@ -1151,7 +1158,7 @@ test('the same commit checked out at two paths, each recorded in its own workspa
 });
 
 // spec: repository-context / Skipped files
-test('a pack lists only tracked files, never mentions untracked ones, and counts tracked symlinks and submodules as skipped', async t => {
+test('a pack lists only tracked files, never mentions untracked ones, and counts tracked symlinks and submodules as skipped', posixOnly("a symlink needs a privilege Windows runners lack"), async t => {
   const { base, env, path, pack } = await packed(t, { context: { packs: { docs: { description: 'Docs.', files: ['docs/**'] } } },
     files: { 'docs/a.md': 'a\n' }, untracked: { 'docs/untracked-note.md': 'u\n' } });
   await writeFile(join(base, 'outside.md'), 'OUTSIDE\n');
@@ -1354,7 +1361,7 @@ test('under a role an area whose files are all withheld is left out of the summa
 });
 
 // spec: repository-context / A fresh reviewer never sees builder notes
-test('role excludes cover names with newlines, other Unicode spellings and case, and the excluded directory entry itself', async t => {
+test('role excludes cover names with newlines, other Unicode spellings and case, and the excluded directory entry itself', posixOnly("a Windows file name cannot hold a newline"), async t => {
   const { env, path, cli, pack } = await packed(t, {
     context: { packs: { all: { description: 'Everything.', files: ['**'] } },
       roles: { reviewer: { exclude: ['notes/builder/**', 'café/**', 'vendor/secret/**'] } } },
@@ -1371,7 +1378,8 @@ test('role excludes cover names with newlines, other Unicode spellings and case,
   assert.equal((await cli(['repos', 'open', 'orchard', 'notes/builder', '--role', 'reviewer'])).error.code, 'UNKNOWN_PATH');
   const built = await pack('all', '--role', 'reviewer');
   assert.deepEqual([listed(built), built.json.payload.withheld.files, built.json.payload.skipped.submodule], [['AGENTS.md', 'notes/review.md'], 3, 0]);
-  for (const result of [opened, built]) assert.ok(!/builder|caf|secret/.test(JSON.stringify(result.json)), JSON.stringify(result.json));
+  // Without the SHA-256 hashes and commit ids, whose hex digits can spell "caf" by chance.
+  for (const result of [opened, built]) assert.ok(!/builder|caf|secret/.test(JSON.stringify(result.json).replace(/[0-9a-f]{40,64}/g, '')), JSON.stringify(result.json));
   // On a caseless file system another case of the glob withholds the same files.
   if (await realpath(join(path, '.GIT')).then(() => true, () => false)) {
     const { pack: other } = await packed(t, { context: { roles: { reviewer: { exclude: ['NOTES/Builder/**'] } } }, files: { 'notes/builder/plan.md': 'p\n' } });
@@ -1399,7 +1407,7 @@ test('validate warns about a directory-form exclude that matches no file and sug
 });
 
 // spec: repository-context / Rebuild, edit and delete
-test('a selected file, or its directory, replaced by a symlink makes the pack dirty', async t => {
+test('a selected file, or its directory, replaced by a symlink makes the pack dirty', posixOnly("a symlink needs a privilege Windows runners lack"), async t => {
   const { base, path, pack } = await packed(t, { files: { 'CHANGELOG.md': 'c\n', 'docs/release/steps.md': 's\n' } });
   assert.equal((await pack('release')).json.payload.dirty, false);
   await writeFile(join(base, 'elsewhere.md'), 'c\n');
@@ -1486,8 +1494,8 @@ test('validate warns when free text a role shows names a path the role excludes'
 });
 
 // spec: repository-context / Not offered over HTTP
-test('validate_hubs over HTTP reads no checkout: no git runs and the checkout warning is left out', async t => {
-  const { base, env, workspace, stdio } = await packed(t, { context: { roles: { reviewer: { exclude: ['notes/builder'] } } }, files: { 'notes/builder/plan.md': 'p\n' } });
+test('validate_hubs over HTTP reads no checkout: no git runs and the checkout warning is left out', posixOnly("its git wrapper is a /bin/sh script"), async t => {
+  const { base, env, workspace, stdio, closers } = await packed(t, { context: { roles: { reviewer: { exclude: ['notes/builder'] } } }, files: { 'notes/builder/plan.md': 'p\n' } });
   const marker = join(base, 'git-ran');
   const bin = join(base, 'fake-bin');
   await mkdir(bin);
@@ -1497,7 +1505,7 @@ test('validate_hubs over HTTP reads no checkout: no git runs and the checkout wa
   const watched = { ...env, PATH: `${bin}:${env.PATH}` };
   const token = 'repo-context-test-token-0123456789abcdef0123';
   const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0'], { env: { ...watched, CONTEXT_KIT_MCP_TOKEN: token }, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => child.kill());
+  closers.push(() => child.kill());
   let stderr = '';
   const { url } = JSON.parse(await new Promise((resolve, reject) => {
     child.stderr.on('data', chunk => { stderr += chunk; if (stderr.includes('\n')) resolve(stderr.split('\n')[0]); });
@@ -1505,7 +1513,7 @@ test('validate_hubs over HTTP reads no checkout: no git runs and the checkout wa
   }));
   const http = new Client({ name: 'repo-context-test', version: '0.0.0' });
   await http.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-  t.after(() => http.close());
+  closers.push(() => http.close());
   await rm(marker, { force: true });
   const remote = await call(http, 'validate_hubs', {});
   assert.equal(remote.json.valid, true, JSON.stringify(remote));
@@ -1544,7 +1552,7 @@ else process.exit(args[0] === 'mcp' && args[1] === 'get' && ${JSON.stringify(reg
 const TRACKER_CONTEXT = { mcp: ['orchard-tracker', 'docs-search'], packs: { release: { description: 'Cut a release.', files: ['CHANGELOG.md'], mcp: ['orchard-tracker', 'docs-search'] } } };
 
 // spec: repository-context / Declared versus registered
-test('with --check-mcp open and pack report each declared server per agent from its own mcp get, never adding or removing one', async t => {
+test('with --check-mcp open and pack report each declared server per agent from its own mcp get, never adding or removing one', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: TRACKER_CONTEXT });
   const path = await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': '# Orchard\n', 'CHANGELOG.md': 'c\n' });
@@ -1584,7 +1592,7 @@ test('with --check-mcp open and pack report each declared server per agent from 
 });
 
 // spec: repository-context / Declared versus registered
-test('a probe that outlives its timeout or is killed is unknown with a fixed code, and without a checkout nothing is probed', async t => {
+test('a probe that outlives its timeout or is killed is unknown with a fixed code, and without a checkout nothing is probed', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: { mcp: ['slow', 'crashes', 'here'] } });
   await register('pear', { title: 'pear', resource: 'https://github.com/example/pear', context: { mcp: ['here'] } });
@@ -1604,7 +1612,7 @@ test('a probe that outlives its timeout or is killed is unknown with a fixed cod
 });
 
 // spec: repository-context / Declared versus registered
-test('each agent has an overall deadline: once it passes, names not yet asked are unknown with MCP_CLI_TIMEOUT and never probed', async t => {
+test('each agent has an overall deadline: once it passes, names not yet asked are unknown with MCP_CLI_TIMEOUT and never probed', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   const names = Array.from({ length: 9 }, (_, at) => `hangs-${at}`);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: { mcp: names } });
@@ -1619,7 +1627,7 @@ test('each agent has an overall deadline: once it passes, names not yet asked ar
 });
 
 // spec: repository-context / Declared versus registered
-test('a relative PATH entry is never used to find an agent CLI, so a checkout\'s own script is never run', async t => {
+test('a relative PATH entry is never used to find an agent CLI, so a checkout\'s own script is never run', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: { mcp: ['orchard-tracker'] } });
   const path = await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': '# Orchard\n' });
@@ -1636,7 +1644,7 @@ test('a relative PATH entry is never used to find an agent CLI, so a checkout\'s
 });
 
 // spec: repository-context / Declared versus registered
-test('open asks about only the MCP names its 8 KiB result shows, and reports a status for each of them', async t => {
+test('open asks about only the MCP names its 8 KiB result shows, and reports a status for each of them', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   const named = prefix => Array.from({ length: 50 }, (_, at) => `${prefix}-${String(at).padStart(2, '0')}-${'x'.repeat(50)}`);
   const areas = ['a', 'a/b', 'a/b/c'].map((area, at) => ({ path: area, mcp: named(`area${at}`) }));
@@ -1656,7 +1664,7 @@ test('open asks about only the MCP names its 8 KiB result shows, and reports a s
 });
 
 // spec: repository-context / No check by default
-test('without --check-mcp open and pack report the declared MCP names only and run no agent CLI', async t => {
+test('without --check-mcp open and pack report the declared MCP names only and run no agent CLI', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: TRACKER_CONTEXT });
   const path = await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': '# Orchard\n', 'CHANGELOG.md': 'c\n' });
@@ -1723,7 +1731,7 @@ test('repos open clones an unrecorded workspace repository to ~/<name>, records 
   if (!WINDOWS) assert.equal((await shim.clones()).length, 1, 'the shim saw the one clone');
   // Recorded: repos and the generated my-repos skill report the new path.
   assert.deepEqual((await cli(['repos'])).json.repositories.map(item => [item.id, item.status, item.path]), [['team/fruit/orchard', 'located', destination]]);
-  assert.ok((await readFile(join(workspace, '.state/generated/my-repos/SKILL.md'), 'utf8')).includes(`at ${destination}`));
+  assert.ok(Object.values(parseYaml((await readFile(join(workspace, '.state/generated/my-repos/SKILL.md'), 'utf8')).split('---\n')[1]).metadata).some(line => line.includes(`at ${destination}`)));
   // A second open is an ordinary open of the recorded checkout.
   const again = (await cli(['repos', 'open', 'orchard'], { extra: { ...config, ...shim.extra } })).json;
   assert.equal(again.status, 'located');
