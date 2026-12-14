@@ -25,8 +25,10 @@ slices:
     title: open_repo clone argument, effective only on a write-enabled stdio server
     implements:
       - repository-context / Clone on open over MCP
+      - repository-context / Remotely added repositories are not auto-cloned
+      - repository-registry / Repository names are one line
     depends_on: [clone-on-open]
-    paths: ["lib/operations.mjs", "lib/repo-context.mjs", "test/e2e/repo-context.test.mjs", "test/e2e/repos.test.mjs", "skills/context-kit/references/repositories.md", "openspec/changes/mention-anywhere/**"]
+    paths: ["lib/operations.mjs", "lib/repo-context.mjs", "lib/repos.mjs", "lib/mcp/server.mjs", "bin/hub.mjs", "test/e2e/repo-context.test.mjs", "test/e2e/repos.test.mjs", "test/e2e/agents.test.mjs", "skills/context-kit/references/repositories.md", "skills/context-kit/references/commands.md", "skills/context-kit/references/remote.md", "docs/testing.md", "openspec/changes/mention-anywhere/**"]
   - id: inbox-default
     title: Workspace inbox notes included by default within a 16 KiB budget, marked reviewed false; mounted inboxes opt-in
     implements:

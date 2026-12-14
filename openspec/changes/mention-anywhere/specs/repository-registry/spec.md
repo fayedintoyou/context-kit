@@ -47,3 +47,18 @@ Every repository clone (`repos clone`, `repos setup`, clone on open; not the wor
 #### Scenario: Command-like resources never register
 - **WHEN** a workspace hub's Repository concept has resource `ext::sh -c touch% marker` or one starting with `-`, and a caller runs `validate` and `repos open` with its title
 - **THEN** `validate` names the resource as not a git upstream, open fails with `UNKNOWN_REPOSITORY`, and no marker file exists
+
+### Requirement: Repository names are one line
+`add_repo` SHALL refuse a title, alias or description holding a line break, control, format or surrogate character (a title or alias also a backtick, a title also a square bracket), a name with no letter, number or symbol, and a title or alias that any workspace or mounted repository already answers to by id, title, alias or upstream name, compared by `nameKey`. The routing skill SHALL show every title, alias and keyword on one line, whoever wrote the concept.
+
+#### Scenario: Hostile names are refused over HTTP
+- **WHEN** an HTTP server started with `--allow-write` is asked to `add_repo` with a title, alias or description holding a newline, a zero-width or bidirectional character, a lone surrogate or, for names, a backtick, or with an alias that is another repository's upstream name
+- **THEN** each call fails with `INVALID_INPUT` or `REPOSITORY_EXISTS`, and no concept is written
+
+#### Scenario: A hand-edited name renders on one line
+- **WHEN** a workspace Repository concept's title, alias and keyword each hold a newline and a Markdown heading
+- **THEN** the generated `my-repos` skill shows each on one line and gains no heading
+
+#### Scenario: A mounted repository's names are not claimed
+- **WHEN** an HTTP server started with `--allow-write` is asked to `add_repo` with an alias, title or upstream a mounted repository already has, in any case or fullwidth spelling
+- **THEN** each call fails with `REPOSITORY_EXISTS`, nothing is written, and the name still opens the mounted repository

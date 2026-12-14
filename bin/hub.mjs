@@ -152,7 +152,7 @@ try {
         else if (args[0] === 'locate' && args.length === 3) result = await execute(selection, 'locate_repo', { repository: args[1], path: args[2] });
         else if (args[0] === 'clone' && [2, 3].includes(args.length)) result = await execute(selection, 'clone_repo', { repository: args[1], ...(args[2] ? { path: args[2] } : {}) });
         else if (args[0] === 'sync' && args.length === 1) result = await execute(selection, 'sync_repos');
-        else if (repoOpen && [2, 3].includes(args.length)) result = await execute({ ...selection, noClone: Boolean(options['--no-clone']) }, 'open_repo', { repository: args[1], ...(args[2] === undefined ? {} : { path: args[2] }), ...role });
+        else if (repoOpen && [2, 3].includes(args.length)) result = await execute(selection, 'open_repo', { repository: args[1], ...(args[2] === undefined ? {} : { path: args[2] }), ...role, ...(options['--no-clone'] ? { clone: false } : {}) });
         else if (repoPack && args.length === 3) result = await execute(selection, 'context_pack', { repository: args[1], pack: args[2], ...role,
           ...(options['--budget'] === undefined ? {} : { budget: Number(options['--budget']) }), seed: Boolean(options['--seed']) });
         else if (args[0] === 'which' && [1, 2].includes(args.length)) result = await execute(selection, 'which_repo', { path: resolve(args[1] ?? process.cwd()) });

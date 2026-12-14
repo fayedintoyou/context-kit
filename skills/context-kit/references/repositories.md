@@ -19,7 +19,16 @@ the hub's index, and rebuilds the `my-repos` skill. With `--path` it reads the
 upstream from the checkout's `origin` and records where it is on this machine. It
 stores only the upstream's clean form: userinfo, a query and a fragment are dropped
 (SSH keeps a well-known login such as `git@`, and scp-like `host:path` form), and the result's `removed` says when. It
-refuses an upstream, alias or concept that is already in use. Agents can do the same
+refuses an upstream, concept, title or alias that is already in use, including one
+any repository, mounted ones too, answers to as its id, title, alias or upstream's
+name (compared as the lookup does: case and compatibility forms such as fullwidth
+letters are the same name). A title or alias must be one line with a letter, number
+or symbol and no control, format or surrogate character or backtick, a title also no
+square bracket, and a description (which may hold backticks) one line too, because
+they reach the generated routing skill and the hub's index. The routing skill shows
+every title, alias and keyword on one line, set as code, even when a concept edited
+by hand holds a line break or Markdown.
+Agents can do the same
 over MCP with `add_repo` when the server allows writes; they never record paths.
 Then fill in the concept with what someone needs to work on the repository.
 
@@ -113,7 +122,7 @@ located result in the same call, with `clone: { status: "cloned" }`. It uses the
 hardened clone above and never waits for a prompt: no terminal prompt, no
 credential manager dialog, no stdin, and `ssh -o BatchMode=yes` unless you set
 your own ssh command (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), whose
-prompting is then yours. Over MCP `open_repo` does not clone yet; run the CLI.
+prompting is then yours.
 
 - If `~/<name>` already holds a checkout of that repository (the top of a
   checkout with a remote that is the upstream and a commit at `HEAD`, read without
@@ -122,7 +131,10 @@ prompting is then yours. Over MCP `open_repo` does not clone yet; run the CLI.
 - Otherwise, when the open stays `missing`, the same `missing` result gains
   `clone: { status, code, reason }` and every other field is as before:
   - `refused`, `CLONE_REFUSED`, no git run at all: reason `mounted` (a mounted hub's
-    repository is never cloned on open; run `repos clone <id>` yourself), `transport`
+    repository is never cloned on open; run `repos clone <id>` yourself), `unreviewed`
+    (a remote client registered it through `add_repo`, so its concept says
+    `generated.via: remote`; once you have reviewed it, remove that line and an open
+    clones it, or run `repos clone <id>` to clone it now), `transport`
     (an upstream other than `https`, `ssh`, `git+ssh` or scp-like, unless a workspace
     hub registers it by local path or `file:`; `http://` and `git://` are
     plaintext, and `repos clone` still clones them) or `destination` (a name that
@@ -141,6 +153,22 @@ prompting is then yours. Over MCP `open_repo` does not clone yet; run the CLI.
   terminal.
 - Two opens at once: one clones and the other sees an incomplete directory and
   returns `DESTINATION_EXISTS`. Open again when the first finishes.
+
+**Over MCP.** The stdio tool `open_repo` takes `clone` (default true) and clones
+the same way, but only when the server was started with `--allow-write`, because
+a clone writes: a directory under the home directory, `.state/checkouts.json`
+and a refresh of the generated `my-repos` and `my-hubs` skills in the agents'
+skill folders. On a read-only server a repository that would be cloned comes
+back `missing` with `clone: { status: "skipped", code: "WRITE_DISABLED" }` and
+the usual `next`, and nothing is written; run `repos open` in a terminal, or
+start the server with `--allow-write`. A refusal that needs no write (`mounted`,
+`unreviewed`, `transport`, `destination`) is reported as itself, whatever the
+server's permission. `clone: false` is `--no-clone`: the
+`missing` result without a `clone` field, nothing written. On a server with
+`--allow-write` the tool's `readOnlyHint` is false, since it may write. The
+tool stays local-only: it is never offered over HTTP, where a call is an unknown
+operation. An MCP client may give up on a long clone before the 10 minute
+timeout; for a large repository use the CLI.
 
 ### Which repository is this
 
@@ -177,7 +205,7 @@ machine recorded, ignoring the current directory, and returns:
   directory is gone or no longer a checkout's top. `missing` gives a `reason` and
   `next`, the exact `repos locate` and `repos clone` commands, its declared
   context below, and no instruction files or tree. It never searches the file
-  system. With `--no-clone` (and over MCP, for now) it also never writes: no
+  system. With `--no-clone` (over MCP, `clone: false`) it also never writes: no
   clone, no record, and no `clone` field.
 - `repository` (`id`, `title`, `aliases`, `hub`, `concept`): the concept to read.
 - What the concept's `context` declares (below), all empty without one:
@@ -244,8 +272,8 @@ pointers marked `missing`. `repos`, `list_repos` and the routing skill work for
 every repository whatever its `context`; `validate` fails on all of it, unknown
 references included.
 
-Over MCP it is `open_repo` (`repository`, optional `path`, `role` and `checkMcp`), offered only over stdio
-(see `remote`), with the same result. It is the operation the routing skill and
+Over MCP it is `open_repo` (`repository`, optional `path`, `role`, `checkMcp` and `clone`), offered only over stdio
+(see `remote`), with the same result; it clones only on a server started with `--allow-write` (see Clone on open). It is the operation the routing skill and
 the global rule name for resolving a repository.
 
 ### Declaring context

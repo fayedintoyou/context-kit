@@ -77,15 +77,20 @@ network-free:
 
 ## 2b. clone-on-open-mcp (depends on clone-on-open)
 
-- [ ] 2b.1 In `lib/operations.mjs`:
+- [x] 2b.1 In `lib/operations.mjs`:
   - Add `clone: z.boolean().default(true)` to the `open_repo` schema.
-  - Have `execute()` pass `allowWrite` from the selection to `run`.
+  - Have `execute()` pass `allowWrite` from the selection to `run`. (`execute` already hands `run` the whole selection, so `run` reads `s.allowWrite`.)
+  - Replace the `selection.noClone` plumbing: `repos open --no-clone` in `bin/hub.mjs` passes `clone: false`, the same argument MCP takes.
   - Rewrite the `open_repo` description: it clones a missing workspace repository when writes are allowed, never a mounted one, and is no longer described as read-only.
-  - `localOnly` stays.
-- [ ] 2b.2 In `openRepository`, with clone on but writes not allowed, return `missing` plus `clone: { status: 'skipped', code: 'WRITE_DISABLED' }`, writing nothing.
-- [ ] 2b.3 Update existing tests that compare CLI and MCP opens of a missing repository to pass `clone: false` to `open_repo` (*Not checked out here*, and any others the grep in 2.6 found).
-- [ ] 2b.4 Tests, over a stdio MCP SDK client: *Write-enabled server clones*, *Read-only server does not clone* and *Clone off over MCP*. Keep *Not offered over HTTP* passing.
-- [ ] 2b.5 Docs: `repositories.md` says MCP clones only with `--allow-write`.
+  - `localOnly` stays. Add `writesWhenAllowed`, so `lib/mcp/server.mjs` reports `readOnlyHint: false` for `open_repo` on a server started with `--allow-write` (it may write there) and true on a read-only one.
+- [x] 2b.2 In `openRepository`, with clone on but writes not allowed, return `missing` plus `clone: { status: 'skipped', code: 'WRITE_DISABLED' }`, writing nothing.
+- [x] 2b.3 Update existing tests that compare CLI and MCP opens of a missing repository to pass `clone: false` to `open_repo` (*Not checked out here*, and any others the grep in 2.6 found).
+- [x] 2b.4 Tests, over a stdio MCP SDK client: *Write-enabled server clones*, *Read-only server does not clone* and *Clone off over MCP*. Keep *Not offered over HTTP* passing.
+- [x] 2b.5 Docs: `repositories.md` says MCP clones only with `--allow-write`, and so do `commands.md` and the generated routing skill (`lib/repos.mjs`), which no longer says `open_repo` doesn't clone.
+- [x] 2b.6 Remotely added repositories (design Decision 3b): `addRepository` writes `generated.via: remote` over HTTP; `cloneRefusal` (`lib/repos.mjs`) refuses a stamped workspace repository with `CLONE_REFUSED`, reason `unreviewed`, before git; the routing skill's line says it was added remotely and to ask the person; `repos clone` still clones it and removing the line makes opening clone it. Docs: `remote.md` (`--allow-write` also lets remote clients register repositories, which aren't auto-cloned until reviewed) and `repositories.md`. Tests: *Remote registration is not cloned on open* and *Review makes it clonable*, through the real HTTP server.
+- [x] 2b.7 Review follow-ups: `openRepository` answers the git-free refusals (mounted, unreviewed, transport, destination) before `WRITE_DISABLED`; `open_repo`'s `openWorldHint` is true on a write-enabled server; `execute()` keeps the "cloned first" detail when it re-runs an open (test drives a real re-run); design Decision 2 and `repositories.md` wording corrected; the mounted line of the routing skill says to ask the person before cloning.
+- [x] 2b.8 Round-2 review: `add_repo` refuses a title, alias or description with a line break, control, format or surrogate character (names also a backtick) at the schema and in `addRepository`, and an alias or title any repository already answers to (id, title, alias, upstream name); `registry()` puts every workspace title, alias and keyword on one line. Spec: requirement *Repository names are one line* (repository-registry). Tests over the real HTTP server and a hand-edited concept. 6.3 is left unticked: an approving review ticks it.
+- [x] 2b.9 Round-3 review: `addRepository` checks collisions and the upstream against workspace and mounted repositories (`registryHubs`), by `nameKey`; a title holds no square bracket (and the index line escapes them); a name needs a letter, number or symbol; the routing skill sets every repository label as code. Test with a fixture mount over the real HTTP server.
 
 ## 3. inbox-default
 
@@ -165,7 +170,7 @@ network-free:
 
 ## 6. Before archive
 
-- [ ] 6.1 `openspec validate mention-anywhere --strict` and `node bin/hub.mjs specs archive --rehearse` are clean.
-- [ ] 6.2 `reconcile-change` against the merged slices.
+- [x] 6.1 `openspec validate mention-anywhere --strict` and `node bin/hub.mjs specs archive --rehearse` are clean.
+- [x] 6.2 `reconcile-change` against the merged slices.
 - [ ] 6.3 An independent output review of each slice: security for hardened-clone, clone-on-open, clone-on-open-mcp and gemini-redirects, graded against the trust model in design.md.
 - [ ] 6.4 Live check (owner, after gemini-redirects deploys): connect the Gemini app to a deployed edge, record the `wrangler tail` registration and the redirect URIs actually sent, and confirm the one-segment rule holds; widen it there (never to a wildcard) if Gemini sends more.
