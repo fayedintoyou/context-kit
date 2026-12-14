@@ -1510,7 +1510,7 @@ test('a workspace path with a backtick and a newline keeps the skill\'s commands
   await writeFile(launcher, 'mine\n');
   assert.equal((await run(['--root', odd, 'agents', 'install', '--agent', 'claude'])).code, 0);
   const text = await readFile(join(base, 'claude/skills/my-repos/SKILL.md'), 'utf8');
-  const read = text.match(/- the room: `` (.+? read personal\/main room) ``/s)?.[1];
+  const read = text.match(/- `the room`: `` (.+? read personal\/main room) ``/s)?.[1];
   assert.ok(read, text);
   const { stdout } = await exec(posixShell, ['-c', read], { cwd: base, env: { ...basics, HOME: env.HOME, PATH: systemPath() } });
   assert.equal(JSON.parse(stdout).okf.title, 'the room');

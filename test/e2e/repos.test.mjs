@@ -727,8 +727,8 @@ test('the routing skill tells agents to read each repository\'s instructions bef
   assert.match(section, /`AGENTS\.md` \(or `CLAUDE\.md`\)/);
   // Through the core by path until a launcher is installed: no change of directory either way.
   const read = `${installedCommand('hub').map(shellWord).join(' ')} --root ${shellWord(workspace)} read personal/main`;
-  assert.ok(section.includes(`- the room: \`${read} room\``), section);
-  assert.ok(section.includes(`- the kit: \`${read} kit\``), section);
+  assert.ok(section.includes(`- \`the room\`: \`${read} room\``), section);
+  assert.ok(section.includes(`- \`the kit\`: \`${read} kit\``), section);
   assert.doesNotMatch(text, /\bcd\s|npm run/);
 });
 
@@ -805,10 +805,10 @@ test('clone, locate and concept read commands for a missing repository run throu
   const { body } = await agentSkill(join(base, 'claude/skills/my-repos'));
   assert.ok(body.includes(`use \`${launcher} repos clone personal/main/room\``), body);
   assert.ok(body.includes(`record that with \`${launcher} repos locate personal/main/room <path>\``), body);
-  assert.ok(body.includes(`- the room: \`${launcher} read personal/main room\``), body);
+  assert.ok(body.includes(`- \`the room\`: \`${launcher} read personal/main room\``), body);
   assert.ok(body.includes(`\`${launcher} repos sync\``), body);
   assert.doesNotMatch(body, /\bcd\s|npm run/);
-  const read = body.match(/- the room: `([^`]+)`/)[1];
+  const read = body.match(/- `the room`: `([^`]+)`/)[1];
   const { stdout } = await exec(posixShell, ['-c', read], { cwd: base, env: { ...basics, HOME: env.HOME, PATH: systemPath() } });
   assert.equal(JSON.parse(stdout).okf.title, 'the room');
   assert.equal(workspace, JSON.parse(stdout).root);
@@ -836,7 +836,7 @@ test('the routing body tells agents to open each repository first, by MCP tool a
   assert.ok(body.includes('add\n`--role <role>` (the tool\'s `role`)'), body);
   assert.doesNotMatch(body, /list_repos|\bcd\s|npm run/);
   // Run as written from another directory, the open command resolves the repository.
-  const room = body.match(/- the room: open with `([^`]+)`/)[1];
+  const room = body.match(/- `the room`: open with `([^`]+)`/)[1];
   const { stdout } = await exec(posixShell, ['-c', room], { cwd: base, env: { ...basics, HOME: env.HOME, PATH: systemPath() } });
   const result = JSON.parse(stdout);
   assert.equal(result.repository.id, 'personal/main/room');
