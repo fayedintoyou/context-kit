@@ -1,6 +1,6 @@
 # Context Kit
 
-Working context usually ends up split between one machine's directories and each chat app's built-in memory. Keeping it in a Git repository you own lets every coding agent and chat client share it, organized by project and topic instead of by folder path or provider. Context Kit is one implementation of that pattern.
+Context Kit is one way to keep working context for your projects and topics in a Git repository you own and share it across coding agents and chat clients. Every connected tool reads from the same repository and writes notes back, so the working directory and the client stop mattering.
 
 From any directory, naming a registered project lets a coding agent find its local checkout, or clone it if it is missing, and start working. Over a remote MCP server, Claude, ChatGPT and Gemini read the same hubs for projects or general topics and capture notes back.
 
