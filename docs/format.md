@@ -134,6 +134,26 @@ Optional:
   `read`.
 - `specStores`: IDs of shared OpenSpec stores (planning repositories registered
   with `openspec store register`) whose specs apply to this hub.
+- `title`: a name for the hub, at most 80 characters. It is how the generated
+  `my-hubs` skill names the hub, so an agent reads the hub when you mention that
+  topic. Without one, the whole `id` is used as words (`personal/main` becomes
+  `personal main`), since a last segment such as `main` would fire on the git branch. A new
+  workspace's hub declares its own. `list_hubs` reports it when declared.
+- `keywords`: at most 20 distinct names of at most 60 characters each, which `my-hubs`
+  adds after every hub's title as they fit its 1024-character description. `list_hubs`
+  reports them when declared.
+
+`title` and each keyword must be non-blank and hold no control or format character
+(zero-width and bidirectional marks included), newline or backtick, which is the rule
+repository names follow. It keeps a name from adding a line or a frontmatter key to a
+generated skill. `validate` fails with `INVALID_MANIFEST`, naming the hub's manifest and
+the field, for anything else. Only the workspace's own hubs are named in `my-hubs`,
+never a mounted hub's.
+
+**Older cores reject these fields.** The manifest is strict and the version stays `1`,
+so a core older than the release that added `title` and `keywords` fails `validate`,
+and cannot read a workspace or fetch a mount, whose `hub.json` uses either. Upgrade
+every teammate's core before adding them to a shared hub.
 
 A store may name the repositories its specs bind in `openspec/parties.yaml`: each
 party is a lowercase hyphenated name mapped to a repository upstream (a git URL),

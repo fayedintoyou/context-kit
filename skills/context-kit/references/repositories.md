@@ -501,8 +501,8 @@ directory below `HOME` (`refused`); either way the skill then names the core by
 path instead. Uninstall removes the launcher when it is unchanged and no agent
 items remain.
 
-**One workspace per user.** The launcher and `my-repos` belong to one workspace on
-a machine. When either belongs to another workspace that still exists,
+**One workspace per user.** The launcher, `my-repos` and `my-hubs` belong to one workspace
+on a machine. Every workspace has a hub, so every one generates `my-hubs`. When either belongs to another workspace that still exists,
 `agents install` fails with `WORKSPACE_CONFLICT`, naming it, before writing
 anything. `--force` takes over the launcher and routing skills and leaves the
 other workspace's other items, such as its MCP server and hooks, alone (bundled

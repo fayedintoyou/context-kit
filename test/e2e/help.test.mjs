@@ -69,7 +69,7 @@ test('the core help skill ships with every workspace and install', async t => {
   const env = { HOME: join(base, 'home'), CLAUDE_CONFIG_DIR: join(base, 'claude'), CODEX_HOME: join(base, 'codex'), PATH: `${bin}:/usr/bin:/bin` };
   await mkdir(env.HOME);
   const installed = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', root, 'agents', 'install', '--agent', 'claude'], { env })).stdout);
-  assert.deepEqual(installed.results.filter(item => item.kind === 'skill').map(item => item.name), ['context-kit']);
+  assert.deepEqual(installed.results.filter(item => item.kind === 'skill').map(item => item.name), ['context-kit', 'my-hubs']);
   assert.deepEqual((await readdir(join(base, 'claude/skills/context-kit/references'))).sort(), files.map(name => `${name}.md`));
 });
 

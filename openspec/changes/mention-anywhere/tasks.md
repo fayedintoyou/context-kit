@@ -142,13 +142,13 @@ network-free:
 
 ## 5. topic-routing
 
-- [ ] 5.1 In `lib/hubs.mjs`, add optional manifest fields `title` and `keywords` with the bounds in *Hub names*. Error messages name the field. `list_hubs` (`lib/workspace.mjs` `listHubs`) reports the fields when declared.
-- [ ] 5.2 Add a new `lib/hub-routing.mjs` that renders the `my-hubs` SKILL.md deterministically:
+- [x] 5.1 In `lib/hubs.mjs`, add optional manifest fields `title` and `keywords` with the bounds in *Hub names*. Error messages name the field. `list_hubs` (`lib/workspace.mjs` `listHubs`) reports the fields when declared.
+- [x] 5.2 Add a new `lib/hub-routing.mjs` that renders the `my-hubs` SKILL.md deterministically:
   - workspace hubs only, in id order
   - title (or the id's last segment with hyphens as spaces), then keywords round by round, within 1024 code points, with skipped names reported by hub id
   - body: a YAML table, the `get_context` tool and the launcher `context <hub>` command, `browse_hub` and `search_context`, a note that inbox notes are unreviewed, and the workspace line
   - Agent Skills frontmatter keys only
-- [ ] 5.3 In `lib/repos.mjs` `generatedSkills`, also render `my-hubs` when the workspace has a hub, and remove it when it has none. Add `isGeneratedName` (routing names plus `my-hubs`) and `generatedSkillNames(listing, hubs)`, and use them at every call site:
+- [x] 5.3 In `lib/repos.mjs` `generatedSkills`, also render `my-hubs` when the workspace has a hub, and remove it when it has none. Add `isGeneratedName` (routing names plus `my-hubs`) and `generatedSkillNames(listing, hubs)`, and use them at every call site:
   - stale-skill removal in `generatedSkills`
   - `lib/install.mjs:1596`, the check whether another workspace owns an installed skill
   - `lib/install.mjs:1770`
@@ -156,12 +156,12 @@ network-free:
   - `lib/operations.mjs:195` (`setup_repos` next step)
 
   `skippedNames` includes `my-hubs`. Make the `sync_repos` description and the `repos sync` help say it rebuilds both skills.
-- [ ] 5.4 Tests:
+- [x] 5.4 Tests:
   - `test/e2e/agents.test.mjs`: *Install the topic skill*, *Topic names reach the description* (frontmatter rules for both agents) and *Too many topic names*
   - `test/e2e/workspace.test.mjs` or `navigate.test.mjs`: *Hub with a title and keywords* and *Invalid hub names*
 
   Check that `Harness discovery checks` still finds `my-repos`.
-- [ ] 5.5 Update `docs/format.md` (the optional manifest fields, their character rule, and that cores older than this release reject a `hub.json` using them, so a teammate on an older core can't fetch such a mount: upgrade the core before adding them to a shared hub), the release notes for the release that ships this (`docs/release.md` flow), which also say that `repos clone` and `repos setup` now run a hardened clone: an `insteadOf` rewrite to a transport that isn't allowed fails, including an https upstream pointed at a local mirror, so this changes explicit clones, not only clone on open (task 1.4), and the help topics `knowledge.md` and `addons-and-install.md` (the `my-hubs` skill).
+- [x] 5.5 Update `docs/format.md` (the optional manifest fields, their character rule, and that cores older than this release reject a `hub.json` using them, so a teammate on an older core can't fetch such a mount: upgrade the core before adding them to a shared hub), the release notes for the release that ships this (`docs/release.md` flow), which also say that `repos clone` and `repos setup` now run a hardened clone: an `insteadOf` rewrite to a transport that isn't allowed fails, including an https upstream pointed at a local mirror, so this changes explicit clones, not only clone on open (task 1.4), and the help topics `knowledge.md` and `addons-and-install.md` (the `my-hubs` skill).
 
 ## 6. Before archive
 

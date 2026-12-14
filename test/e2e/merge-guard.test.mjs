@@ -139,7 +139,9 @@ async function machine(t) {
   const workspace = async (name, core = kit) => {
     const path = join(base, name);
     assert.equal((await run(core, ['init', path])).code, 0);
-    // One workspace per user owns the launcher; these workspaces each get their own bin directory.
+    // One workspace per user owns the launcher and the generated skills. These tests are about the
+    // guard entry, so each workspace gets its own bin directory and no hub, which generates no my-hubs.
+    await rm(join(path, 'hubs'), { recursive: true });
     return { path, core, agents: (...args) => run(core, ['--root', path, 'agents', ...args], { XDG_BIN_HOME: join(base, `bin-${name}`) }) };
   };
   return { base, env, run, workspace, user: join(env.CLAUDE_CONFIG_DIR, 'settings.json') };

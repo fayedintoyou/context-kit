@@ -41,7 +41,7 @@ test('addons list core, kit addons and workspace skill-only addons', async t => 
   await writeFile(join(workspace, 'addons/drafting/skills/house-style/SKILL.md'), '---\nname: house-style\ndescription: How I write.\n---\n\n# House style\n');
   const { json } = await cli('addons');
   assert.deepEqual(json.addons.map(({ name, source, enabled, skills }) => [name, source, enabled, skills]), [
-    ['core', 'kit', true, ['context-kit']],
+    ['core', 'kit', true, ['context-kit', 'my-hubs']],
     ['maps', 'kit', false, ['behavior-map']],
     ['reflect', 'kit', true, ['reflect']],
     ['review', 'kit', true, ['independent-review']],
@@ -152,9 +152,10 @@ test('bundled skills use frontmatter both agents accept', async () => {
 // spec: addons / Core lists the routing skill
 test('core lists the generated my-repos skill once repositories are registered', async t => {
   const { workspace, cli } = await fixture(t);
-  assert.deepEqual((await cli('addons')).json.addons.find(addon => addon.name === 'core').skills, ['context-kit']);
+  // Every workspace has a hub, so it generates my-hubs from the start.
+  assert.deepEqual((await cli('addons')).json.addons.find(addon => addon.name === 'core').skills, ['context-kit', 'my-hubs']);
   await writeFile(join(workspace, 'hubs/personal/room.md'), '---\ntype: Repository\ntitle: the room\nresource: https://github.com/me/room\n---\n\n# the room\n');
   const core = (await cli('addons')).json.addons.find(addon => addon.name === 'core');
-  assert.deepEqual(core.skills, ['context-kit', 'my-repos']);
-  assert.deepEqual(core.generated, ['my-repos']);
+  assert.deepEqual(core.skills, ['context-kit', 'my-repos', 'my-hubs']);
+  assert.deepEqual(core.generated, ['my-repos', 'my-hubs']);
 });

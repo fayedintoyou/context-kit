@@ -562,7 +562,7 @@ test('remove that has lost its mount lock refuses before touching the declaratio
 
 // Reading mounted hubs (slice mounted-reads).
 
-const PERSONAL = { id: 'personal/main', description: 'My context, preferences and current projects.' };
+const PERSONAL = { id: 'personal/main', description: 'My context, preferences and current projects.', title: 'Personal context', keywords: ['preferences', 'current projects'] };
 const orders = '---\ntype: Table\ntitle: Orders\ndescription: One row per order.\n---\n\n# Orders\n\nGrain: one row per pelican order.\n';
 // A mounted hub team/data at hubs/data with a human-reviewed README and tables/orders.
 async function sharedMount(fixtureValue, extra = {}) {
