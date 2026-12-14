@@ -63,7 +63,7 @@ clone attempt and `clone.status: "refused"`, code `DESTINATION_EXISTS`.
 read-only stdio server, and stays `localOnly`, so HTTP never offers it. That is
 unchanged and tested.
 
-A clone writes: a directory under home, `.state/checkouts.json`, and a refresh of the generated skills in the agents' skill folders (until now only `cliOnly` operations such as `sync_repos` and `clone_repo` wrote there; the security review in 6.3 grades this). The server's write
+A clone writes: a directory under home, `.state/checkouts.json`, and a refresh of the generated skills in the agents' skill folders (`add_repo` already refreshes them over MCP and HTTP, as the CLI's `sync_repos` and `clone_repo` do; the security review in 6.3 grades this). The server's write
 permission is the person's existing, deliberate opt-in for MCP writes. So:
 
 - `clone` true on a server started with `--allow-write`: open clones under the same
@@ -71,13 +71,17 @@ permission is the person's existing, deliberate opt-in for MCP writes. So:
 - `clone` true on a read-only server: `missing` with
   `clone: { status: "skipped", code: "WRITE_DISABLED" }` and the usual `next`. The agent
   can run the CLI `repos open`, which clones, and the routing skill says so.
+  A refusal that needs no git and no write (Decisions 3 and 3b, the transport and the
+  name) is answered first, so the agent hears the real reason instead of
+  `WRITE_DISABLED`.
 - `clone` false: exactly today's result.
 
 `execute()` passes `selection.allowWrite` to the run function. This is its own slice (`clone-on-open-mcp`), after the CLI slice, so each one stays small. No new operation flag is
 needed: the gate is per call, inside `open_repo`.
 
 The tool's `readOnlyHint` annotation follows what it can do: false on a server started with
-`--allow-write`, true on a read-only one, where it never writes. The table entry stays a read
+`--allow-write`, true on a read-only one, where it never writes. `openWorldHint` follows too: a
+clone contacts the upstream, so it is true on a server that may write. The table entry stays a read
 (`writesWhenAllowed`), so a read-only server still lists it.
 
 ### 3. Mounted repositories are never auto-cloned
@@ -89,6 +93,19 @@ repository therefore returns `missing` with `clone.status: "refused"`, code
 `CLONE_REFUSED`, reason `mounted`. `repos clone <id>` still works: the person runs that
 command deliberately, exactly as today. A per-mount opt-in, such as `"clone": true` on a
 mount declaration, is possible later and is out of scope here.
+
+### 3b. Repositories a remote client registered are not auto-cloned until reviewed
+
+An HTTP server started with `--allow-write` (for remote note capture) also offers `add_repo`. A
+remote client, or one steered by a prompt injected into it, could then register a workspace-hub
+repository with any upstream, and a local open would clone it on the next mention and hand the
+agent its `AGENTS.md` as instructions. `add_repo` stays (the owner registers repositories from
+the phone), but over HTTP it writes `generated.via: remote` into the concept it creates, next to
+the existing `generated.by` and `at`. A repository whose concept says so is refused for
+automatic cloning: `CLONE_REFUSED`, reason `unreviewed`, before any git. `repos clone <id>` still
+clones it, because the person types it. Removing the line is the review, and from then on an open
+clones it. The routing skill names it as added remotely and says to ask the person first. Stdio
+writes carry no stamp: that client is on the person's machine.
 
 ### 4. Which upstreams clone automatically, and how git runs
 

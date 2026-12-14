@@ -82,3 +82,14 @@ A failed clone SHALL leave no directory or record behind and SHALL return `missi
 #### Scenario: Unreachable upstream
 - **WHEN** a workspace repository's upstream is `https://127.0.0.1:1/team/orchard`, or a local path that does not exist, and a caller runs `repos open` for it
 - **THEN** the result is `missing` with `clone.reason` `network error` or `not found` respectively, no directory exists at the default destination, and `.state/checkouts.json` is unchanged
+
+### Requirement: Remotely added repositories are not auto-cloned
+`add_repo` over HTTP SHALL write `generated.via: remote` into the Repository concept. Opening SHALL NOT auto-clone a workspace repository whose concept has it (`CLONE_REFUSED`, reason `unreviewed`), and SHALL run no git. `repos clone` still clones it; once the person removes the line, opening clones it.
+
+#### Scenario: Remote registration is not cloned on open
+- **WHEN** an HTTP server started with `--allow-write` is asked to `add_repo` a repository with a local bare upstream, and a caller runs `repos open` for it, and `open_repo` on a stdio server with `--allow-write`
+- **THEN** both return `missing` with `clone.code` `CLONE_REFUSED` and reason `unreviewed`, both `next` commands, git never invoked to clone, and nothing is created or recorded
+
+#### Scenario: Review makes it clonable
+- **WHEN** `repos clone` is run for that repository, or the person removes `via: remote` from its concept and a caller runs `repos open`
+- **THEN** the checkout is cloned and recorded, with `clone.status` `cloned` for the open

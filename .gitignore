@@ -8,3 +8,6 @@ coverage/
 .claude/worktrees/
 dist/
 .build/
+
+# Wrangler dev and build output (holds absolute local paths)
+.wrangler/

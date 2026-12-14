@@ -122,7 +122,10 @@ prompting is then yours.
 - Otherwise, when the open stays `missing`, the same `missing` result gains
   `clone: { status, code, reason }` and every other field is as before:
   - `refused`, `CLONE_REFUSED`, no git run at all: reason `mounted` (a mounted hub's
-    repository is never cloned on open; run `repos clone <id>` yourself), `transport`
+    repository is never cloned on open; run `repos clone <id>` yourself), `unreviewed`
+    (a remote client registered it through `add_repo`, so its concept says
+    `generated.via: remote`; once you have reviewed it, remove that line and an open
+    clones it, or run `repos clone <id>` to clone it now), `transport`
     (an upstream other than `https`, `ssh`, `git+ssh` or scp-like, unless a workspace
     hub registers it by local path or `file:`; `http://` and `git://` are
     plaintext, and `repos clone` still clones them) or `destination` (a name that
@@ -149,8 +152,10 @@ and a refresh of the generated `my-repos` and `my-hubs` skills in the agents'
 skill folders. On a read-only server a repository that would be cloned comes
 back `missing` with `clone: { status: "skipped", code: "WRITE_DISABLED" }` and
 the usual `next`, and nothing is written; run `repos open` in a terminal, or
-start the server with `--allow-write`. `clone: false` is `--no-clone`: today's
-`missing` result, no `clone` field, nothing written. On a server with
+start the server with `--allow-write`. A refusal that needs no write (`mounted`,
+`unreviewed`, `transport`, `destination`) is reported as itself, whatever the
+server's permission. `clone: false` is `--no-clone`: the
+`missing` result without a `clone` field, nothing written. On a server with
 `--allow-write` the tool's `readOnlyHint` is false, since it may write. The
 tool stays local-only: it is never offered over HTTP, where a call is an unknown
 operation. An MCP client may give up on a long clone before the 10 minute

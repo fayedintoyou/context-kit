@@ -99,6 +99,8 @@ keep tests portable:
     report …*, *a probe that outlives its timeout …*, *each agent has an overall
     deadline …*, *a relative PATH entry is never used …*, *open asks about only the MCP
     names …*, *without --check-mcp …*), whose fake agent CLIs are POSIX scripts.
+  - `repo-context`: *when execute() re-runs an open that cloned, the final error still says the
+    repository was cloned*: its git shim must be found on `PATH`, which Windows `execFile` bypasses.
   - `repo-context`: *the same commit checked out at two paths …*: the two checkouts
     hash differently on Windows (not yet explained).
 

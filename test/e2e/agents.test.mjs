@@ -2703,7 +2703,7 @@ test('mounts upgrade refreshes the installed my-repos with the new repository an
   assert.deepEqual(upgraded.json.skills.filter(item => item.name === 'my-repos').map(item => [item.agent, item.action]), [['claude', 'updated']]);
   const body = bodyOf(await readFile(installed, 'utf8'));
   const launcher = shellWord(join(env.HOME, '.local/bin/context-kit'));
-  assert.ok(body.includes(`- \`billing\`: clone it with \`${launcher} repos clone shared:/repos/billing\`, or if the user has it elsewhere, record that with \`${launcher} repos locate shared:/repos/billing <path>\`.`), body);
+  assert.ok(body.includes(`- \`billing\`: ask the person; if they agree, clone it with \`${launcher} repos clone shared:/repos/billing\`, or if the user has it elsewhere, record that with \`${launcher} repos locate shared:/repos/billing <path>\`.`), body);
 });
 
 // spec: repository-registry / Only unfetched mounts

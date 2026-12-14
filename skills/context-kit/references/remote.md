@@ -69,7 +69,12 @@ CONTEXT_KIT_MCP_TOKEN="$(security find-generic-password -a "$USER" -s CONTEXT_KI
   npm run -s mcp -- --http 8788 --public-host context-origin.example.com
 ```
 
-Add `--allow-write` only if remote hosts should capture notes. Results name this
+Add `--allow-write` only if remote hosts should write: it lets them capture notes
+(`capture_note`) and also register repositories (`add_repo`), the two write tools
+offered over HTTP. A repository a remote client registers is marked `generated.via:
+remote` in its concept, and no open clones it, from any agent on this machine, until
+you have reviewed it and removed that line from the concept; `repos clone <id>` still
+clones it when you ask. The routing skill tells agents to ask you first. Results name this
 machine by `--machine-name <name>`, by default its host name, which often carries
 your name or the device's model; set a neutral one, such as `--machine-name
 studio`, in the command your launch agent runs. To keep it running,
