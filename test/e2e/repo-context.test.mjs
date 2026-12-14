@@ -1751,22 +1751,38 @@ test('a recorded checkout that was deleted is replaced by a clone at the default
 });
 
 // spec: repository-context / Existing checkout at the default place
-test('a checkout of the upstream already at ~/<name> is recorded and opened without cloning', async t => {
-  const { env, workspace, cli, register, upstream, gitShim } = await fixture(t);
+test('a checkout of the upstream already at ~/<name> is recorded and opened without cloning or running its configuration', async t => {
+  const { base, env, workspace, cli, register, upstream, gitShim } = await fixture(t);
   const bare = await upstream('orchard');
   await register('orchard', { title: 'the orchard', resource: bare, aliases: ['orchard'] });
-  await exec('git', ['clone', '-q', bare, join(env.HOME, 'orchard')], { env });
+  const destination = join(env.HOME, 'orchard');
+  await exec('git', ['clone', '-q', bare, destination], { env });
+  // The checkout's own configuration is hostile: an fsmonitor command and a hooks directory, each writing a marker.
+  const markers = { fsmonitor: join(base, 'fsmonitor.ran'), hook: join(base, 'hook.ran') };
+  await writeHook(join(base, 'fsmonitor-script'), markers.fsmonitor);
+  await writeHook(join(base, 'checkout-hooks/post-checkout'), markers.hook);
+  await exec('git', ['config', 'core.fsmonitor', slashes(join(base, 'fsmonitor-script'))], { cwd: destination, env });
+  await exec('git', ['config', 'core.hooksPath', slashes(join(base, 'checkout-hooks'))], { cwd: destination, env });
+  // Control: plain git in that checkout runs both.
+  await exec('git', ['status', '--short'], { cwd: destination, env });
+  await exec('git', ['checkout', '-q', 'main'], { cwd: destination, env });
+  assert.ok(await exists(markers.fsmonitor), 'plain git runs the checkout\'s fsmonitor');
+  assert.ok(await exists(markers.hook), 'plain git runs the checkout\'s hooks');
+  await Promise.all(Object.values(markers).map(marker => rm(marker)));
   assert.deepEqual(await recorded(workspace), {}, 'nothing records it yet');
   const shim = await gitShim();
   const opened = await cli(['repos', 'open', 'orchard'], { extra: shim.extra });
   assert.equal(opened.code, 0, JSON.stringify(opened.error));
-  const destination = await realpath(join(env.HOME, 'orchard'));
+  for (const [name, marker] of Object.entries(markers)) assert.ok(!await exists(marker), `adoption ran the checkout's ${name}`);
   assert.equal(opened.json.status, 'located');
   assert.deepEqual(opened.json.clone, { status: 'recorded' });
-  assert.equal(opened.json.resolution.path, destination);
+  const real = await realpath(destination);
+  assert.equal(opened.json.status, 'located');
+  assert.equal(opened.json.resolution.path, real);
   assert.deepEqual(opened.json.tree.entries, ['AGENTS.md', 'src/', 'src/app.js']);
-  assert.deepEqual(Object.values(await recorded(workspace)), [destination]);
+  assert.deepEqual(Object.values(await recorded(workspace)), [real]);
   assert.deepEqual(await shim.clones(), [], 'no clone ran');
+  for (const [name, marker] of Object.entries(markers)) assert.ok(!await exists(marker), `opening ran the checkout's ${name}`);
 });
 
 // spec: repository-context / Something else at the default place
@@ -1904,4 +1920,44 @@ test('a clone that cannot reach its upstream leaves no directory and no record, 
     assert.deepEqual(await listing(env.HOME), [], `no directory at ${name}'s destination`);
   }
   assert.deepEqual(await readFile(checkoutsFile(workspace)).catch(() => null), state, 'nothing was recorded');
+});
+
+// spec: repository-context / Stale mapping
+test('a recorded directory that is no longer a checkout is refused for clone on open and never cloned over', async t => {
+  const { base, env, workspace, cli, register, checkout, locate, upstream, gitShim } = await fixture(t);
+  const bare = await upstream('orchard');
+  await register('orchard', { title: 'the orchard', resource: bare, aliases: ['orchard'] });
+  const path = await checkout(join(base, 'code/orchard'), bare, { 'AGENTS.md': 'a\n' });
+  await locate('orchard', path);
+  await rm(join(path, '.git'), { recursive: true, force: true });
+  await writeFile(join(path, 'mine.txt'), 'mine\n');
+  const state = await readFile(checkoutsFile(workspace));
+  const shim = await gitShim();
+  const opened = await cli(['repos', 'open', 'orchard'], { extra: shim.extra });
+  assert.equal(opened.code, 0, JSON.stringify(opened.error));
+  assert.equal(opened.json.status, 'missing');
+  assert.deepEqual(opened.json.clone, { status: 'refused', code: 'DESTINATION_EXISTS' });
+  assert.match(opened.json.reason, /no longer the top of a git checkout/);
+  assert.deepEqual(opened.json.next, NEXT);
+  assert.deepEqual(await shim.clones(), [], 'no clone ran');
+  assert.deepEqual(await listing(env.HOME), [], 'nothing was made at the default destination');
+  assert.deepEqual((await readdir(path)).sort(), ['AGENTS.md', 'mine.txt']);
+  assert.deepEqual(await readFile(checkoutsFile(workspace)), state, 'the record is left as it was');
+});
+
+// spec: repository-context / Mention clones and opens
+test('a subpath the fresh checkout lacks fails after the clone, and says it was cloned and recorded', async t => {
+  const { env, cli, register, upstream } = await fixture(t);
+  await register('orchard', { title: 'the orchard', resource: await upstream('orchard'), aliases: ['orchard'] });
+  const failed = await cli(['repos', 'open', 'orchard', 'nowhere']);
+  assert.equal(failed.error?.code, 'UNKNOWN_PATH', JSON.stringify(failed));
+  assert.deepEqual(failed.error.details.clone, { status: 'cloned' });
+  assert.match(failed.error.message, /cloned first, so opening it again finds it/);
+  assert.ok(await exists(join(env.HOME, 'orchard', 'AGENTS.md')));
+  const again = await cli(['repos', 'open', 'orchard', 'src']);
+  assert.equal(again.json?.status, 'located', JSON.stringify(again));
+  assert.ok(!('clone' in again.json));
+  // A subpath that is malformed is refused before anything is cloned.
+  const other = await cli(['repos', 'open', 'orchard', '../escape', '--no-clone']);
+  assert.equal(other.error?.code, 'INVALID_PATH');
 });

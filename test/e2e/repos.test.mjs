@@ -707,7 +707,7 @@ test('the routing skill gives the exact commands for a missing checkout', async 
   const text = await readFile(join(workspace, '.state/generated/my-repos/SKILL.md'), 'utf8');
   assert.match(text, /## Missing on this machine/);
   // Opening clones it; the commands for choosing where, and for a checkout the user has elsewhere, stay.
-  assert.ok(text.includes('`repos open` clones it; to choose where, or after a failure, use `'), text);
+  assert.ok(text.includes(' repos open personal/main/room` clones it; to choose where, or after a failure, use `'), text);
   assert.ok(text.includes(' repos clone personal/main/room`'));
   assert.ok(text.includes(' repos locate personal/main/room <path>`'));
 });

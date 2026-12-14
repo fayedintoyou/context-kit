@@ -55,7 +55,7 @@ exercises. Prefer extending an end-to-end test.
 ## Windows
 
 The `windows` job in `.github/workflows/checks.yml` runs the link check and the
-`agents`, `instance`, `repos` and `workspace` suites natively on `windows-latest`
+`agents`, `instance`, `repo-context`, `repos` and `workspace` suites natively on `windows-latest`
 with Node 24, and is a required check. Helpers in `test/e2e/support/platform.mjs`
 keep tests portable:
 
