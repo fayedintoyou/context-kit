@@ -89,6 +89,7 @@ network-free:
 - [x] 2b.5 Docs: `repositories.md` says MCP clones only with `--allow-write`, and so do `commands.md` and the generated routing skill (`lib/repos.mjs`), which no longer says `open_repo` doesn't clone.
 - [x] 2b.6 Remotely added repositories (design Decision 3b): `addRepository` writes `generated.via: remote` over HTTP; `cloneRefusal` (`lib/repos.mjs`) refuses a stamped workspace repository with `CLONE_REFUSED`, reason `unreviewed`, before git; the routing skill's line says it was added remotely and to ask the person; `repos clone` still clones it and removing the line makes opening clone it. Docs: `remote.md` (`--allow-write` also lets remote clients register repositories, which aren't auto-cloned until reviewed) and `repositories.md`. Tests: *Remote registration is not cloned on open* and *Review makes it clonable*, through the real HTTP server.
 - [x] 2b.7 Review follow-ups: `openRepository` answers the git-free refusals (mounted, unreviewed, transport, destination) before `WRITE_DISABLED`; `open_repo`'s `openWorldHint` is true on a write-enabled server; `execute()` keeps the "cloned first" detail when it re-runs an open (test drives a real re-run); design Decision 2 and `repositories.md` wording corrected; the mounted line of the routing skill says to ask the person before cloning.
+- [x] 2b.8 Round-2 review: `add_repo` refuses a title, alias or description with a line break, control, format or surrogate character (names also a backtick) at the schema and in `addRepository`, and an alias or title any repository already answers to (id, title, alias, upstream name); `registry()` puts every workspace title, alias and keyword on one line. Spec: requirement *Repository names are one line* (repository-registry). Tests over the real HTTP server and a hand-edited concept. 6.3 is left unticked: an approving review ticks it.
 
 ## 3. inbox-default
 
@@ -170,5 +171,5 @@ network-free:
 
 - [x] 6.1 `openspec validate mention-anywhere --strict` and `node bin/hub.mjs specs archive --rehearse` are clean.
 - [x] 6.2 `reconcile-change` against the merged slices.
-- [x] 6.3 An independent output review of each slice: security for hardened-clone, clone-on-open, clone-on-open-mcp and gemini-redirects, graded against the trust model in design.md.
+- [ ] 6.3 An independent output review of each slice: security for hardened-clone, clone-on-open, clone-on-open-mcp and gemini-redirects, graded against the trust model in design.md.
 - [ ] 6.4 Live check (owner, after gemini-redirects deploys): connect the Gemini app to a deployed edge, record the `wrangler tail` registration and the redirect URIs actually sent, and confirm the one-segment rule holds; widen it there (never to a wildcard) if Gemini sends more.

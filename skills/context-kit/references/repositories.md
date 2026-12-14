@@ -19,7 +19,13 @@ the hub's index, and rebuilds the `my-repos` skill. With `--path` it reads the
 upstream from the checkout's `origin` and records where it is on this machine. It
 stores only the upstream's clean form: userinfo, a query and a fragment are dropped
 (SSH keeps a well-known login such as `git@`, and scp-like `host:path` form), and the result's `removed` says when. It
-refuses an upstream, alias or concept that is already in use. Agents can do the same
+refuses an upstream, concept, title or alias that is already in use, including one
+another repository answers to as its id, title, alias or upstream's name. A title or
+alias must be one line with no control, format or surrogate character or backtick,
+and so must a description (which may hold backticks), because they reach the
+generated routing skill and the hub's index. The routing skill shows every title,
+alias and keyword on one line even when a concept edited by hand holds a line break.
+Agents can do the same
 over MCP with `add_repo` when the server allows writes; they never record paths.
 Then fill in the concept with what someone needs to work on the repository.
 
