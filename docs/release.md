@@ -50,6 +50,26 @@ Never move or delete a published tag. Workspaces and stored executables are keye
 and the store never downloads a version it already holds. Fix a bad release with a new
 version.
 
+## Release notes
+
+Write the notes for the GitHub release when the release is cut. A release that ships
+these changes says so, in these words or close to them:
+
+- **Hardened clones.** `repos clone` and `repos setup --clone` now run one hardened git
+  clone: an explicit protocol allowlist (never `ext` or `fd`), hooks off, no submodule
+  recursion, no prompts, and nothing left behind on failure. An `insteadOf` rewrite to a
+  transport that isn't allowed now fails, including an https upstream pointed at a local
+  mirror. This changes explicit clones, not only clone on open.
+- **`my-hubs` skill.** A workspace with a hub generates a `my-hubs` skill beside
+  `my-repos`, which names the workspace's own hubs by title and keywords so an agent reads
+  a hub when you mention its topic. `agents install` and `repos sync` install and refresh
+  it, and `agents uninstall` removes it. A second workspace on the machine conflicts with
+  it as it does with `my-repos`.
+- **Hub `title` and `keywords`.** `hub.json` accepts the optional `title` and `keywords`.
+  Cores older than this release reject a `hub.json` that uses them, so a teammate on an
+  older core can't validate or read that workspace or fetch it as a mount. Upgrade the
+  core before adding them to a shared hub (see [format](format.md)).
+
 ## Dev builds
 
 A build without `--release` is stamped `<version>-dev.<commit>`: every local build, and

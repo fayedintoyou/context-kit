@@ -122,7 +122,7 @@ npm run agents -- uninstall [--agent claude,codex]
   CLI selected, Cursor reads both copies, and its documentation doesn't say which
   wins. `install` then lists a `warnings` entry per skill (`READ_TWICE`, naming the
   harness, the skill and both paths, and whether the copies are identical).
-  Generated skills such as `my-repos` are byte-identical in both; bundled skills
+  Generated skills such as `my-repos` and `my-hubs` are byte-identical in both; bundled skills
   with keys only Claude Code reads differ.
 - A shared copy's record lists every agent it serves. `uninstall --agent codex`
   keeps a copy Gemini CLI still uses (reported `kept`, `STILL_USED`) and status
@@ -244,7 +244,11 @@ npm run agents -- uninstall [--agent claude,codex]
   project's `.agents/skills`, and their MCP registration is reported `skipped`,
   since their project config files are usually committed.
 - When repositories are registered, the generated `my-repos` skill is installed
-  too, always as a copy (see `repositories`).
+  too, always as a copy (see `repositories`). So is the generated `my-hubs` skill,
+  whenever the workspace has a hub: it names the workspace's own hubs by title and
+  keywords (see `knowledge`), never a mounted hub's. Both are rebuilt by `repos sync`
+  and after every pull, removed by a later install once the workspace no longer
+  generates them, and owned by one workspace per user like `my-repos`.
 - When the workspace is a git checkout, `post-merge` and `post-rewrite` hooks are
   added to its hooks directory. They run `repos sync` after every pull and never
   fail it. Their output is discarded, so a previous version that sync displaces
@@ -279,7 +283,7 @@ npm run agents -- uninstall [--agent claude,codex]
   is written by temporary file and link or rename, and only through real
   directories (`SYMLINKED_PATH`). Status shows it with `enabled`.
 - A managed `context-kit` launcher goes to `$XDG_BIN_HOME` or `~/.local/bin`, and
-  one workspace per user owns it and `my-repos` (`WORKSPACE_CONFLICT` otherwise;
+  one workspace per user owns it, `my-repos` and `my-hubs` (`WORKSPACE_CONFLICT` otherwise;
   see `repositories`).
 - On Windows a managed `context-kit.cmd` goes beside it, for PowerShell and cmd
   (Git Bash runs the `context-kit` script). It follows the same ownership, conflict,

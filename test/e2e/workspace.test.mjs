@@ -301,3 +301,59 @@ test('CLI captures record --by and reject malformed actors before writing', asyn
   assert.equal((await cli(['--root', workspace, 'list', '--by', 'human:example'])).error.code, 'INVALID_INPUT');
 });
 
+
+const withNames = async (hub, names) => {
+  const manifest = JSON.parse(await readFile(join(hub, 'hub.json'), 'utf8'));
+  await writeFile(join(hub, 'hub.json'), JSON.stringify({ ...manifest, ...names }));
+};
+
+// spec: knowledge-format / Hub with a title and keywords
+test('a hub with a title and keywords validates, and list reports them', async t => {
+  const { workspace, cli, hub } = await fixture(t);
+  await withNames(hub, { title: 'Garden notes', keywords: ['compost', 'seed swaps'] });
+  const validate = await cli(['--root', workspace, 'validate']);
+  assert.equal(validate.code, 0, validate.stderr);
+  assert.deepEqual(validate.json, { root: workspace, valid: true, hubs: 1 });
+  const listed = await cli(['--root', workspace, 'list']);
+  assert.deepEqual(listed.json.hubs.map(({ id, title, keywords }) => ({ id, title, keywords })), [{ id: 'personal/main', title: 'Garden notes', keywords: ['compost', 'seed swaps'] }]);
+  // A hub that declares neither reports neither.
+  await withNames(hub, { title: undefined, keywords: undefined });
+  const plain = (await cli(['--root', workspace, 'list'])).json.hubs[0];
+  assert.deepEqual(Object.keys(plain), ['id', 'description']);
+  // The largest allowed names: counted in code points, not UTF-16 units.
+  await withNames(hub, { title: '🌱'.repeat(80), keywords: Array.from({ length: 20 }, (_, i) => `${'🌿'.repeat(58)}${String(i).padStart(2, '0')}`) });
+  assert.equal((await cli(['--root', workspace, 'validate'])).code, 0);
+});
+
+// spec: knowledge-format / Invalid hub names
+test('validate refuses a hub title or keywords that are blank, too long, too many, not a list or carry unsafe characters', async t => {
+  const { workspace, cli, hub } = await fixture(t);
+  const refused = async (names, field) => {
+    await withNames(hub, { title: undefined, keywords: undefined, ...names });
+    const result = await cli(['--root', workspace, 'validate']);
+    assert.equal(result.code === 0, false, JSON.stringify(names));
+    assert.equal(result.stdout, '');
+    assert.equal(result.error.code, 'INVALID_MANIFEST', JSON.stringify(names));
+    assert.match(result.error.message, new RegExp(`^Invalid ${field}\\b.*: hubs/personal/hub\\.json$`), JSON.stringify(names));
+  };
+  await refused({ title: '' }, 'title');
+  await refused({ title: '   ' }, 'title');
+  await refused({ title: 'x'.repeat(81) }, 'title');
+  await refused({ title: '🌱'.repeat(81) }, 'title');
+  await refused({ title: 'Garden\nnotes' }, 'title');
+  await refused({ title: 'Garden `notes`' }, 'title');
+  await refused({ title: 'Garden‮notes' }, 'title');
+  await refused({ title: 'Garden\u0000notes' }, 'title');
+  await refused({ title: 7 }, 'title');
+  await refused({ keywords: 'compost' }, 'keywords');
+  await refused({ keywords: Array.from({ length: 21 }, (_, i) => `topic ${i}`) }, 'keywords');
+  await refused({ keywords: ['compost', ' '] }, 'keywords');
+  await refused({ keywords: ['compost', 'compost'] }, 'keywords');
+  await refused({ keywords: ['x'.repeat(61)] }, 'keywords');
+  await refused({ keywords: ['seed\nswaps'] }, 'keywords');
+  await refused({ keywords: ['seed `swaps`'] }, 'keywords');
+  await refused({ keywords: ['seed​swaps'] }, 'keywords');
+  await refused({ keywords: [3] }, 'keywords');
+  // The same refusal when a reader loads the hub, not only validate.
+  assert.equal((await cli(['--root', workspace, 'context', 'personal/main'])).error.code, 'INVALID_MANIFEST');
+});

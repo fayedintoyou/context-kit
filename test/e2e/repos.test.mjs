@@ -1025,7 +1025,7 @@ test('names past the budget are skipped in rounds, reported by repository, and k
   }
   const synced = await cli('repos', 'sync');
   assert.equal(synced.code, 0, JSON.stringify(synced.error));
-  assert.equal(synced.json.skills.length, 1);
+  assert.equal(synced.json.skills.length, 2, 'my-repos and my-hubs');
   const { front, body } = await agentSkill(join(workspace, '.state/generated/my-repos'));
   for (const { id, title, aliases, keywords } of repositories) {
     assert.ok(front.description.includes(`${title} (${aliases[0]}`), `${id} and its first alias`);
@@ -1122,7 +1122,7 @@ test('repositories work in a core-only workspace', async t => {
   await mkdir(bin);
   const installed = JSON.parse((await exec(kitHub.file, [...kitHub.args, '--root', workspace, 'agents', 'install', '--agent', 'claude'],
     { env: { ...basics, HOME: env.HOME, CLAUDE_CONFIG_DIR: join(base, 'claude'), PATH: searchPath(bin) } })).stdout);
-  assert.deepEqual(installed.results.filter(item => item.kind === 'skill').map(item => item.name), ['context-kit', 'my-repos']);
+  assert.deepEqual(installed.results.filter(item => item.kind === 'skill').map(item => item.name), ['context-kit', 'my-repos', 'my-hubs']);
 });
 
 // spec: repository-registry / Add by upstream

@@ -95,7 +95,7 @@ test('install puts enabled skills and the MCP server into both agents', async t 
   const installed = await agents('install');
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
   for (const [dir, agent] of [[join(base, 'claude/skills'), 'claude'], [join(base, 'home/.agents/skills'), 'codex']]) {
-    assert.deepEqual((await readdir(dir)).sort(), ['audit-canonical-specs', 'context-kit', 'garden-canonical-specs', 'independent-review', 'reconcile-change', 'reflect', 'slice-change'], agent);
+    assert.deepEqual((await readdir(dir)).sort(), ['audit-canonical-specs', 'context-kit', 'garden-canonical-specs', 'independent-review', 'my-hubs', 'reconcile-change', 'reflect', 'slice-change'], agent);
   }
   assert.equal(await exists(join(base, 'codex/skills')), false, 'nothing under $CODEX_HOME/skills');
   assert.match(await readFile(join(base, 'claude/skills/reflect/SKILL.md'), 'utf8'), /^disable-model-invocation: true$/m);
@@ -111,7 +111,7 @@ test('install puts enabled skills and the MCP server into both agents', async t 
     ['codex', ['mcp', 'add', 'context-workspace', '--', ...server]]]);
   const status = await agents('status');
   // On Windows, context-kit.cmd beside the launcher.
-  assert.equal(status.json.items.length, WINDOWS ? 19 : 18);
+  assert.equal(status.json.items.length, WINDOWS ? 21 : 20);
   assert.ok(status.json.items.every(item => item.state === 'installed'), JSON.stringify(status.json.items));
 
   const again = await agents('install');
@@ -340,9 +340,9 @@ test('setup creates a pinned instance and installs it into agents', nodeOnly('se
   assert.equal(result.code, 0, JSON.stringify(result.error));
   assert.deepEqual(JSON.parse(await readFile(join(target, 'package.json'), 'utf8')).dependencies, { 'context-kit': `file:${kit}` });
   assert.deepEqual(JSON.parse(await readFile(join(target, 'context-kit.json'), 'utf8')).addons, ['reflect']);
-  assert.deepEqual((await readdir(join(base, 'claude/skills'))).sort(), ['context-kit', 'reflect']);
+  assert.deepEqual((await readdir(join(base, 'claude/skills'))).sort(), ['context-kit', 'my-hubs', 'reflect']);
   assert.deepEqual(result.json.agents.results.map(item => `${item.kind}:${item.name}:${item.action}`), ['launcher:context-kit:installed',
-    ...(WINDOWS ? ['launcher:context-kit.cmd:installed'] : []), 'skill:context-kit:installed', 'skill:reflect:installed', 'mcp:my-context:installed',
+    ...(WINDOWS ? ['launcher:context-kit.cmd:installed'] : []), 'skill:context-kit:installed', 'skill:reflect:installed', 'skill:my-hubs:installed', 'mcp:my-context:installed',
     'guard:merge-guard:installed', 'hook:post-merge:skipped', 'hook:post-rewrite:skipped']);
   const add = (await calls()).find(call => call.args.includes('add') && call.args.includes('my-context'));
   assert.ok(add.args.includes(join(target, 'node_modules/context-kit/bin/mcp.mjs')) || add.args.includes(join(kit, 'bin/mcp.mjs')));
@@ -581,7 +581,7 @@ test('locating a repository updates installed copies without reinstalling', asyn
   const path = await gitCheckout(join(base, 'room'), 'https://github.com/me/room');
   const located = await run(['--root', workspace, 'repos', 'locate', 'room', path]);
   assert.equal(located.code, 0, JSON.stringify(located.error));
-  assert.deepEqual(byAction(located.json.skills), { 'claude:skill:my-repos': 'updated', 'codex:skill:my-repos': 'conflict' });
+  assert.deepEqual(byAction(located.json.skills), { 'claude:skill:my-hubs': 'unchanged', 'claude:skill:my-repos': 'updated', 'codex:skill:my-hubs': 'unchanged', 'codex:skill:my-repos': 'conflict' });
   assert.ok((await readFile(join(base, 'claude/skills/my-repos/SKILL.md'), 'utf8')).includes(`https://github.com/me/room at ${path}`));
   assert.equal(await readFile(join(base, 'home/.agents/skills/my-repos/SKILL.md'), 'utf8'), 'mine\n');
   assert.equal((await calls()).length, before, 'no agent CLI calls');
@@ -596,7 +596,7 @@ test('repos sync rebuilds my-repos from the Repository concepts without touching
   const before = (await calls()).length;
   const synced = await run(['--root', workspace, 'repos', 'sync']);
   assert.equal(synced.code, 0, JSON.stringify(synced.error));
-  assert.deepEqual(byAction(synced.json.results), { 'claude:skill:my-repos': 'updated', 'codex:skill:my-repos': 'updated' });
+  assert.deepEqual(byAction(synced.json.results), { 'claude:skill:my-hubs': 'unchanged', 'claude:skill:my-repos': 'updated', 'codex:skill:my-hubs': 'unchanged', 'codex:skill:my-repos': 'updated' });
   for (const agent of ['claude', 'codex']) {
     assert.match((await readFile(join(skillsOf(base, agent), 'my-repos/SKILL.md'), 'utf8')).split('\n---')[0], /^description: .*fayelore\.com/m, agent);
   }
@@ -747,7 +747,7 @@ test('repositories whose minimal entries overflow one description shard evenly i
     const front = await frontmatter(join(skillsOf(base, agent), 'my-repos'));
     for (const id of ids.slice(0, 10)) assert.ok(front.description.includes(`repo ${id}`), `${agent} names ${id}`);
   }
-  assert.equal(synced.json.skills.length, 1);
+  assert.equal(synced.json.skills.length, 2, 'my-repos and my-hubs');
   assert.ok((await agents('status')).json.items.every(item => item.state === 'installed'));
 });
 
@@ -769,6 +769,8 @@ test('a repository with the longest allowed title and twenty longest aliases fit
 });
 
 const BUNDLED = ['audit-canonical-specs', 'context-kit', 'garden-canonical-specs', 'independent-review', 'reconcile-change', 'reflect', 'slice-change'];
+// Every skill a fresh workspace installs: the bundled ones and the generated my-hubs (its hub is always there).
+const INSTALLED = [...BUNDLED, 'my-hubs'].sort();
 const STANDARD_KEYS = ['name', 'description', 'license', 'compatibility', 'metadata', 'allowed-tools'];
 const skillResults = (results, name) => results.filter(item => item.kind === 'skill' && item.name === name);
 
@@ -778,14 +780,14 @@ test('Claude Code, Codex and Gemini CLI get Claude Code\'s directory and one sha
   const installed = await agents('install', '--agent', 'claude,codex,gemini');
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
   const shared = join(env.HOME, '.agents/skills');
-  assert.deepEqual((await readdir(join(base, 'claude/skills'))).sort(), BUNDLED);
-  assert.deepEqual((await readdir(shared)).sort(), BUNDLED);
+  assert.deepEqual((await readdir(join(base, 'claude/skills'))).sort(), INSTALLED);
+  assert.deepEqual((await readdir(shared)).sort(), INSTALLED);
   assert.equal(await exists(join(base, 'codex/skills')), false);
   assert.equal(await exists(join(env.HOME, '.gemini')), false);
   // One copy each place: the shared result names both harnesses it serves.
   assert.deepEqual(skillResults(installed.json.results, 'reflect').map(item => [item.path, item.agents, item.action]),
     [[join(base, 'claude/skills/reflect'), ['claude'], 'installed'], [join(shared, 'reflect'), ['codex', 'gemini'], 'installed']]);
-  for (const name of BUNDLED) {
+  for (const name of INSTALLED) {
     const keys = Object.keys(await frontmatter(join(shared, name)));
     assert.ok(keys.every(key => STANDARD_KEYS.includes(key)), `${name}: ${keys}`);
   }
@@ -803,21 +805,21 @@ test('Cursor alone gets the shared directory, and with Claude Code reads Claude 
   const alone = await fixture(t);
   const home = alone.env.HOME;
   assert.equal((await alone.run(['--root', alone.workspace, 'agents', 'install', '--agent', 'cursor'], { CLAUDE_CONFIG_DIR: '' })).code, 0);
-  assert.deepEqual((await readdir(join(home, '.agents/skills'))).sort(), BUNDLED);
+  assert.deepEqual((await readdir(join(home, '.agents/skills'))).sort(), INSTALLED);
   assert.equal(await exists(join(home, '.claude')), false);
 
   const both = await fixture(t);
   const installed = await both.run(['--root', both.workspace, 'agents', 'install', '--agent', 'claude,cursor'], { CLAUDE_CONFIG_DIR: '' });
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
-  assert.deepEqual((await readdir(join(both.env.HOME, '.claude/skills'))).sort(), BUNDLED);
+  assert.deepEqual((await readdir(join(both.env.HOME, '.claude/skills'))).sort(), INSTALLED);
   assert.equal(await exists(join(both.env.HOME, '.agents')), false);
   assert.deepEqual(skillResults(installed.json.results, 'reflect').map(item => item.agents), [['claude', 'cursor']]);
 
   // With CLAUDE_CONFIG_DIR elsewhere, Cursor can't see Claude Code's copy, so it gets the shared one.
   const moved = await fixture(t);
   assert.equal((await moved.agents('install', '--agent', 'claude,cursor')).code, 0);
-  assert.deepEqual((await readdir(join(moved.base, 'claude/skills'))).sort(), BUNDLED);
-  assert.deepEqual((await readdir(join(moved.env.HOME, '.agents/skills'))).sort(), BUNDLED);
+  assert.deepEqual((await readdir(join(moved.base, 'claude/skills'))).sort(), INSTALLED);
+  assert.deepEqual((await readdir(join(moved.env.HOME, '.agents/skills'))).sort(), INSTALLED);
 });
 
 // spec: agent-installation / Selective uninstall of shared copies
@@ -829,11 +831,11 @@ test('uninstalling one harness keeps the shared copies another still uses', asyn
   assert.equal(first.code, 0, JSON.stringify(first.error));
   const reflect = skillResults(first.json.results, 'reflect')[0];
   assert.deepEqual([reflect.action, reflect.code, reflect.reason], ['kept', 'STILL_USED', 'still used by Gemini CLI']);
-  assert.deepEqual((await readdir(shared)).sort(), BUNDLED);
+  assert.deepEqual((await readdir(shared)).sort(), INSTALLED);
   assert.ok((await calls()).some(call => call.agent === 'codex' && call.args.join(' ') === 'mcp remove context-workspace'));
   const status = await agents('status');
   const skills = status.json.items.filter(item => item.kind === 'skill');
-  assert.equal(skills.length, BUNDLED.length);
+  assert.equal(skills.length, INSTALLED.length);
   assert.ok(skills.every(item => item.agent === 'gemini' && item.state === 'installed'), JSON.stringify(skills));
   const second = await agents('uninstall', '--agent', 'gemini');
   assert.ok(skillResults(second.json.results, 'reflect').every(item => item.action === 'removed'));
@@ -867,7 +869,7 @@ test('reinstalling for Codex moves its unchanged legacy copies to the shared loc
   const { base, env, workspace, agents } = machine;
   await repository(workspace, 'room', { title: 'the room', resource: 'https://github.com/me/room' });
   const legacy = await legacyCodexInstall(machine, join(base, 'codex'));
-  const all = [...BUNDLED, 'my-repos'].sort();
+  const all = [...INSTALLED, 'my-repos'].sort();
   assert.deepEqual((await readdir(legacy)).sort(), all);
   await writeFile(join(legacy, 'independent-review/SKILL.md'), 'edited by hand');
   const upgraded = await agents('install', '--agent', 'codex');
@@ -918,7 +920,7 @@ test('a foreign or edited shared copy keeps that legacy Codex copy, and the rest
   assert.match(moves.reflect.reason, /was not installed by Context Kit/);
   assert.deepEqual([moves['slice-change'].action, moves['slice-change'].code], ['kept', 'SKILL_EDITED']);
   assert.match(moves['slice-change'].reason, /edited since install/);
-  for (const name of BUNDLED.filter(name => !['reflect', 'slice-change'].includes(name))) assert.equal(moves[name].action, 'moved', name);
+  for (const name of INSTALLED.filter(name => !['reflect', 'slice-change'].includes(name))) assert.equal(moves[name].action, 'moved', name);
   assert.deepEqual((await readdir(legacy)).sort(), ['reflect', 'slice-change']);
   assert.equal(await readFile(join(shared, 'reflect/SKILL.md'), 'utf8'), 'mine');
   assert.equal(await readFile(join(shared, 'slice-change/SKILL.md'), 'utf8'), 'edited for Gemini');
@@ -951,9 +953,9 @@ test('an unwritable or symlinked shared directory keeps every legacy Codex copy 
     const shared = result.json.results.filter(item => item.kind === 'skill' && !item.path.startsWith(legacy));
     assert.ok(shared.length && shared.every(item => item.action === 'failed' && item.code === code), JSON.stringify(shared));
     const kept = result.json.results.filter(item => item.kind === 'skill' && item.path.startsWith(legacy));
-    assert.deepEqual(kept.map(item => item.name).sort(), BUNDLED);
+    assert.deepEqual(kept.map(item => item.name).sort(), INSTALLED);
     assert.ok(kept.every(item => item.action === 'kept' && item.code === code && /was not installed/.test(item.reason)), JSON.stringify(kept));
-    assert.deepEqual((await readdir(legacy)).sort(), BUNDLED);
+    assert.deepEqual((await readdir(legacy)).sort(), INSTALLED);
     assert.deepEqual(await records(workspace), before);
     if (blocked === 'symlinked') assert.deepEqual(await readdir(elsewhere), [], 'nothing written through the link');
     assert.ok((await agents('status')).json.items.filter(item => item.kind === 'skill').every(item => item.state === 'installed'));
@@ -981,7 +983,7 @@ test('legacy Codex copies are moved from the recorded directory, not today\'s $C
   assert.ok(result.json.results.filter(item => item.kind === 'skill' && item.path.startsWith(legacy)).every(item => item.action === 'moved'));
   assert.deepEqual(await readdir(join(env.HOME, '.codex/skills')), ['reflect']);
   assert.equal(await readFile(join(env.HOME, '.codex/skills/reflect/SKILL.md'), 'utf8'), 'mine');
-  assert.deepEqual((await readdir(join(env.HOME, '.agents/skills'))).sort(), BUNDLED);
+  assert.deepEqual((await readdir(join(env.HOME, '.agents/skills'))).sort(), INSTALLED);
 });
 
 // spec: agent-installation / Upgrade an existing Codex install
@@ -1001,7 +1003,7 @@ test('a hook that cannot be written still leaves the move recorded, so the next 
     [['post-merge', 'failed', 'NOT_WRITABLE'], ['post-rewrite', 'failed', 'NOT_WRITABLE']]);
   assert.deepEqual(await readdir(legacy), []);
   const shared = join(env.HOME, '.agents/skills');
-  assert.deepEqual((await records(workspace)).map(item => item.path).sort(), BUNDLED.map(name => join(shared, name)));
+  assert.deepEqual((await records(workspace)).map(item => item.path).sort(), INSTALLED.map(name => join(shared, name)));
   const again = await agents('install', '--agent', 'codex');
   assert.ok(again.json.results.filter(item => item.kind === 'skill').every(item => item.action === 'unchanged'), JSON.stringify(again.json.results));
   assert.deepEqual(again.json.results.filter(item => item.kind === 'hook').map(item => item.action), ['installed', 'installed']);
@@ -1039,7 +1041,7 @@ test('records that cannot be written stop the install before any legacy copy is 
   assert.notEqual(refused.code, 0);
   assert.equal(refused.error.code, 'RECORDS_UNWRITABLE');
   assert.match(refused.error.message, /nothing was changed/);
-  assert.deepEqual((await readdir(legacy)).sort(), BUNDLED);
+  assert.deepEqual((await readdir(legacy)).sort(), INSTALLED);
   assert.equal(await exists(join(env.HOME, '.agents/skills')), false);
   assert.equal(await readFile(file, 'utf8'), before);
   const upgraded = await agents('install', '--agent', 'codex');
@@ -1133,7 +1135,7 @@ test('an install killed right after a swap is completed by the next, without --f
   assert.deepEqual([first.action, first.recovered], ['unchanged', true]);
   assert.ok(recovered.json.results.filter(item => item.kind === 'skill').every(item => !item.code), JSON.stringify(recovered.json.results));
   assert.deepEqual(await readdir(legacy), []);
-  assert.deepEqual((await records(workspace)).map(item => item.path).sort(), BUNDLED.map(name => join(shared, name)));
+  assert.deepEqual((await records(workspace)).map(item => item.path).sort(), INSTALLED.map(name => join(shared, name)));
   assert.ok((await agents('status')).json.items.filter(item => item.kind === 'skill').every(item => item.state === 'installed'));
 });
 
@@ -1154,10 +1156,14 @@ test('an identical copy Context Kit never placed is not claimed, and survives in
 // spec: agent-installation / Foreign and edited skills are preserved
 test('a second workspace does not claim the first one\'s shared copies', async t => {
   const machine = await fixture(t);
-  const { base, env, run, agents } = machine;
+  const { base, env, run, agents, workspace } = machine;
+  // Without hubs a workspace generates no my-hubs, which the one-workspace rule would refuse
+  // before any copy is compared; these two workspaces share only the bundled skills.
+  await rm(join(workspace, 'hubs'), { recursive: true });
   assert.equal((await agents('install', '--agent', 'codex')).code, 0);
   const second = join(base, 'second');
   await run(['init', second]);
+  await rm(join(second, 'hubs'), { recursive: true });
   // Its own launcher directory: the one-workspace rule is about the launcher, not these copies.
   const own = { XDG_BIN_HOME: join(base, 'bin-second') };
   const theirs = await run(['--root', second, 'agents', 'install', '--agent', 'codex'], own);
@@ -1194,11 +1200,14 @@ test('a workspace killed before its swap does not claim the copy another workspa
   const machine = await fixture(t);
   const { base, env, run, workspace } = machine;
   const shared = join(env.HOME, '.agents/skills');
+  // No hubs, so no generated my-hubs for the one-workspace rule to refuse (see the test above).
+  await rm(join(workspace, 'hubs'), { recursive: true });
   assert.equal(await killedAtFirstSwap(machine, ['agents', 'install', '--agent', 'codex'], { when: 'before' }), 'SIGKILL');
   const pending = JSON.parse(await readFile(join(workspace, '.state/agents.json'), 'utf8')).items.find(item => item.pending);
   assert.ok(pending, 'a pending record was saved before the swap');
   const second = join(base, 'second');
   await run(['init', second]);
+  await rm(join(second, 'hubs'), { recursive: true });
   // Its own launcher directory: the one-workspace rule is about the launcher, not these copies.
   const own = { XDG_BIN_HOME: join(base, 'bin-second') };
   assert.equal((await run(['--root', second, 'agents', 'install', '--agent', 'codex'], own)).code, 0);
@@ -1389,6 +1398,7 @@ test('a second workspace is refused with WORKSPACE_CONFLICT before writing, and 
     const text = await readFile(join(agent, 'my-repos/SKILL.md'), 'utf8');
     assert.match(text, /the garden/);
     assert.ok(text.includes(`- Workspace: ${second}\n`), agent);
+    assert.ok((await readFile(join(agent, 'my-hubs/SKILL.md'), 'utf8')).includes(`- Workspace: ${second}\n`), `${agent} my-hubs`);
   }
   // The first workspace's other items are left alone: its MCP server is still registered.
   const servers = JSON.parse(await readFile(join(base, 'claude-servers.json'), 'utf8'));
@@ -1522,7 +1532,8 @@ test('a routing skill in the shared ~/.agents/skills location alone also makes a
   assert.equal((await run(['init', second])).code, 0);
   const refused = await run(['--root', second, 'agents', 'install', '--agent', 'claude']);
   assert.equal(refused.error.code, 'WORKSPACE_CONFLICT');
-  assert.ok(refused.error.message.startsWith(`${join(env.HOME, '.agents/skills/my-repos')} belongs to the workspace at ${workspace};`), refused.error.message);
+  // Generated skills are checked in name order: my-hubs, then my-repos.
+  assert.ok(refused.error.message.startsWith(`${join(env.HOME, '.agents/skills/my-hubs')} belongs to the workspace at ${workspace};`), refused.error.message);
   assert.equal(await exists(join(base, 'claude/skills')), false, 'nothing written');});
 
 const recordsFile = workspace => join(workspace, '.state/agents.json');
@@ -1623,14 +1634,14 @@ test('skill directories a dotfile manager replaced with symlinks to the installe
   await mkdir(dirname(dotfiles), { recursive: true });
   await rename(shared, dotfiles);
   await mkdir(shared);
-  for (const name of BUNDLED) await symlink(join(dotfiles, name), join(shared, name));
+  for (const name of INSTALLED) await symlink(join(dotfiles, name), join(shared, name));
   const again = await agents('install', '--agent', 'codex');
   assert.ok(again.json.results.filter(item => item.kind === 'skill').every(item => item.action === 'unchanged' && item.readopted), JSON.stringify(again.json.results));
   assert.ok((await agents('status')).json.items.filter(item => item.kind === 'skill').every(item => item.state === 'installed'));
   const removed = await agents('uninstall');
   assert.ok(removed.json.results.filter(item => item.kind === 'skill').every(item => item.action === 'removed'));
   assert.deepEqual(await readdir(shared), []);
-  assert.deepEqual((await readdir(dotfiles)).sort(), BUNDLED, 'the dotfiles are untouched');
+  assert.deepEqual((await readdir(dotfiles)).sort(), INSTALLED, 'the dotfiles are untouched');
 });
 
 // spec: agent-installation / Foreign and edited skills are preserved
@@ -1647,7 +1658,7 @@ test('a workspace whose copies were deleted does not remove the identical ones a
   assert.equal((await run(['--root', second, 'agents', 'install', '--agent', 'codex', '--force'])).code, 0);
   const removed = await agents('uninstall');
   assert.ok(removed.json.results.filter(item => item.kind === 'skill').every(item => item.action === 'skipped' && item.code === 'SKILL_REPLACED'), JSON.stringify(removed.json.results));
-  assert.deepEqual((await readdir(shared)).sort(), BUNDLED);
+  assert.deepEqual((await readdir(shared)).sort(), INSTALLED);
   const status = await run(['--root', second, 'agents', 'status']);
   assert.ok(status.json.items.filter(item => item.kind === 'skill').every(item => item.state === 'installed'));
 });
@@ -1671,7 +1682,7 @@ test('a legacy Codex copy replaced since install is left in place and its record
   }
   assert.deepEqual(await readdir(legacy), ['reflect']);
   assert.equal((await records(workspace)).some(item => item.path === join(legacy, 'reflect')), false);
-  assert.deepEqual((await readdir(join(env.HOME, '.agents/skills'))).sort(), BUNDLED);
+  assert.deepEqual((await readdir(join(env.HOME, '.agents/skills'))).sort(), INSTALLED);
 });
 
 // Linux's ext4 can give a new file the inode of a deleted one; only the birth time tells them
@@ -2002,7 +2013,7 @@ test('--agent all installs skills and an MCP registration for every harness, and
   const status = (await agents('status')).json.items;
   for (const agent of HARNESSES) {
     const skills = status.filter(item => item.agent === agent && item.kind === 'skill');
-    assert.deepEqual(skills.map(item => item.name).sort(), BUNDLED, agent);
+    assert.deepEqual(skills.map(item => item.name).sort(), INSTALLED, agent);
     assert.ok(skills.every(item => item.state === 'installed'), agent);
     assert.deepEqual(status.filter(item => item.agent === agent && item.kind === 'mcp').map(item => item.state), ['installed'], agent);
   }
@@ -2137,7 +2148,7 @@ test('a commented Copilot config and an invalid Cursor config are refused untouc
   }
   assert.equal(await readFile(copilotConfig(env), 'utf8'), copilotBefore);
   assert.equal(await readFile(cursorConfig(env), 'utf8'), cursorBefore);
-  assert.deepEqual((await readdir(join(env.HOME, '.agents/skills'))).sort(), BUNDLED);
+  assert.deepEqual((await readdir(join(env.HOME, '.agents/skills'))).sort(), INSTALLED);
   assert.ok(installed.json.results.filter(item => item.kind === 'skill').every(item => item.action === 'installed'));
   assert.deepEqual((await agents('status')).json.items.filter(item => item.kind === 'mcp'), []);
   // An mcpServers that isn't an object, or a link to nothing, is refused the same way.
@@ -2216,7 +2227,7 @@ test('at project scope Cursor, Copilot CLI and Gemini CLI get project skills and
   await writeFile(cursorConfig(env), before);
   const installed = await agents('install', '--agent', 'cursor,copilot,gemini', '--scope', 'project', '--project', project);
   assert.equal(installed.code, 0, JSON.stringify(installed.error));
-  assert.deepEqual((await readdir(join(project, '.agents/skills'))).sort(), BUNDLED);
+  assert.deepEqual((await readdir(join(project, '.agents/skills'))).sort(), INSTALLED);
   assert.equal(await exists(join(env.HOME, '.agents')), false);
   assert.equal(await readFile(cursorConfig(env), 'utf8'), before);
   assert.equal(await exists(env.COPILOT_HOME), false);
@@ -2659,7 +2670,7 @@ test('repos sync sweeps previous versions of config files by the same rules as i
 
 const committer = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 // A git repository holding a hub, to mount over file://; add(file, fields) commits a Repository concept.
-async function hubSource(base, name) {
+async function hubSource(base, name, manifest = {}) {
   const path = join(base, 'hub-sources', name);
   await mkdir(path, { recursive: true });
   const git = (...args) => exec('git', args, { cwd: path, env: { ...process.env, ...committer } });
@@ -2669,7 +2680,7 @@ async function hubSource(base, name) {
     await git('add', '-A');
     await git('commit', '-q', '-m', 'change');
   };
-  await write({ 'hub.json': JSON.stringify({ version: 1, id: `team/${name}`, description: `${name} hub.`, documents: ['README.md'], skills: [], links: [] }),
+  await write({ 'hub.json': JSON.stringify({ version: 1, id: `team/${name}`, description: `${name} hub.`, documents: ['README.md'], skills: [], links: [], ...manifest }),
     'README.md': `---\ntype: Guide\ntitle: ${name}\n---\n\n# ${name}\n` });
   const add = (file, fields) => write({ [file]: `---\ntype: Repository\n${Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n')}\n---\n\n# ${fields.title}\n` });
   return { url: fileUrl(path), add };
@@ -2744,4 +2755,167 @@ test('the recovery commands run as written from an unrelated directory fetch the
   const front = parseYaml(text.match(/^---\n([\s\S]*?)\n---\n/)[1]);
   assert.deepEqual(front.metadata, { 'shared:/repos/orders': 'https://github.com/example/orders (missing on this machine); mount: shared' });
   assert.doesNotMatch(text, /mounts fetch shared/);
+});
+
+// ---- Topic routing: the generated my-hubs skill ------------------------------------------------
+
+// A workspace hub with its own manifest; `manifest` holds its id and any title and keywords.
+async function addHub(workspace, directory, manifest) {
+  const path = join(workspace, 'hubs', directory);
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, 'hub.json'), JSON.stringify({ version: 1, description: `The ${directory} hub.`, documents: ['README.md'], skills: [], links: [], ...manifest }));
+  await writeFile(join(path, 'README.md'), `---\ntype: Guide\ntitle: ${directory}\n---\n\n# ${directory}\n`);
+}
+const setNames = async (workspace, names) => {
+  const file = join(workspace, 'hubs/personal/hub.json');
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), ...names }));
+};
+const topicSkillOf = (base, agent) => join(skillsOf(base, agent), 'my-hubs');
+
+// spec: agent-installation / Install the topic skill
+test('install copies my-hubs into both agents even with --link, repos sync names a new keyword, and the last hub going removes it', async t => {
+  const { base, workspace, run, agents } = await fixture(t);
+  const installed = await agents('install', '--link');
+  assert.equal(installed.code, 0, JSON.stringify(installed.error));
+  for (const agent of ['claude', 'codex']) {
+    const path = topicSkillOf(base, agent);
+    assert.equal((await lstat(path)).isSymbolicLink(), false, agent);
+    assert.match(await readFile(join(path, 'SKILL.md'), 'utf8'), /^name: my-hubs$/m);
+  }
+  assert.deepEqual((await agents('status')).json.items.filter(item => item.name === 'my-hubs').map(item => [item.agent, item.mode, item.state]),
+    [['claude', 'copy', 'installed'], ['codex', 'copy', 'installed']]);
+
+  // A hub that gains keywords makes both installed copies stale until the sync.
+  await setNames(workspace, { title: 'Recipes', keywords: ['sourdough'] });
+  assert.deepEqual((await agents('status')).json.items.filter(item => item.name === 'my-hubs').map(item => item.state), ['stale', 'stale']);
+  const synced = await run(['--root', workspace, 'repos', 'sync']);
+  assert.equal(synced.code, 0, JSON.stringify(synced.error));
+  assert.deepEqual(Object.entries(byAction(synced.json.results)).filter(([key]) => key.includes('my-hubs')).sort(),
+    [['claude:skill:my-hubs', 'updated'], ['codex:skill:my-hubs', 'updated']]);
+  for (const agent of ['claude', 'codex']) {
+    assert.match((await frontmatter(topicSkillOf(base, agent))).description, /Recipes \(sourdough\)/, agent);
+  }
+  assert.ok((await agents('status')).json.items.filter(item => item.name === 'my-hubs').every(item => item.state === 'installed'));
+
+  // Without a hub the workspace generates no topic skill, and an install removes the unchanged copies.
+  await rm(join(workspace, 'hubs'), { recursive: true });
+  const again = await agents('install');
+  assert.equal(again.code, 0, JSON.stringify(again.error));
+  assert.deepEqual(byAction(again.json.results.filter(item => item.name === 'my-hubs')), { 'claude:skill:my-hubs': 'removed', 'codex:skill:my-hubs': 'removed' });
+  for (const agent of ['claude', 'codex']) assert.equal(await exists(topicSkillOf(base, agent)), false, agent);
+});
+
+// spec: agent-installation / Topic names reach the description
+test('my-hubs names each workspace hub by title and keywords, tells agents how to read them, and never names a mounted hub', async t => {
+  const { base, env, workspace, run, agents } = await fixture(t);
+  await rm(join(workspace, 'hubs/personal'), { recursive: true });
+  await addHub(workspace, 'garden', { id: 'team/garden', title: 'Garden notes', keywords: ['compost', 'seed swaps'] });
+  await addHub(workspace, 'fruit', { id: 'team/fruit' });
+  const source = await hubSource(base, 'orchard', { title: 'Orchard notes', keywords: ['grafting'] });
+  assert.equal((await run(['--root', workspace, 'mounts', 'add', 'orchard', source.url])).code, 0);
+  const installed = await agents('install', '--agent', 'claude,codex');
+  assert.equal(installed.code, 0, JSON.stringify(installed.error));
+  const launcher = shellWord(join(env.HOME, '.local/bin/context-kit'));
+  for (const agent of ['claude', 'codex']) {
+    const path = topicSkillOf(base, agent);
+    const front = await frontmatter(path);
+    assert.deepEqual(Object.keys(front), ['name', 'description'], agent);
+    assert.ok(Object.keys(front).every(key => STANDARD_KEYS.includes(key)), agent);
+    assert.equal(front.name, 'my-hubs');
+    assert.ok(points(front.description) <= 1024, agent);
+    // Hub id order: fruit (no title: the id's last segment) before garden.
+    assert.match(front.description, /: fruit; Garden notes \(compost, seed swaps\)\./, agent);
+    const text = await readFile(join(path, 'SKILL.md'), 'utf8');
+    const body = bodyOf(text);
+    for (const hub of ['team/garden', 'team/fruit']) {
+      assert.ok(body.includes(`\`${launcher} context ${hub}\``), `${agent}: read command for ${hub}\n${body}`);
+      assert.ok(body.includes(`id: ${hub}\n`), `${agent}: table row for ${hub}`);
+    }
+    assert.match(body, /`get_context` tool of the `context-workspace` MCP server/);
+    assert.ok(body.includes('`browse_hub`') && body.includes('`search_context`'), agent);
+    assert.match(body, /unreviewed/);
+    assert.ok(body.includes(`- Workspace: ${workspace}\n`), agent);
+    // The mount's hub is reachable through list_hubs, but never named by a skill.
+    assert.doesNotMatch(text, /Orchard|orchard|grafting/, agent);
+  }
+  // The launcher in the skill runs: it reads the hub it names.
+  const read = await launch(join(env.HOME, '.local/bin/context-kit'), ['context', 'team/garden'], { HOME: env.HOME, PATH: systemPath() }, base);
+  assert.equal(read.json.manifest.title, 'Garden notes');
+  assert.ok((await agents('status')).json.items.every(item => item.state === 'installed'));
+});
+
+// spec: agent-installation / Too many topic names
+test('titles that overflow one description are skipped by hub id and keywords fill the rest in rounds', async t => {
+  const { base, workspace, run, agents } = await fixture(t);
+  assert.equal((await agents('install', '--agent', 'claude')).code, 0);
+  await rm(join(workspace, 'hubs/personal'), { recursive: true });
+  const ids = Array.from({ length: 30 }, (_, i) => `t${String(i + 1).padStart(2, '0')}`);
+  // 30 titles of 70 code points cannot all be named in 1024, and each has keywords besides.
+  for (const id of ids) await addHub(workspace, id, { id: `topics/${id}`, title: padded(`title ${id} `, 70), keywords: [`${id} first`, `${id} second`] });
+  const synced = await run(['--root', workspace, 'repos', 'sync']);
+  assert.equal(synced.code, 0, JSON.stringify(synced.error));
+  const { description } = await frontmatter(topicSkillOf(base, 'claude'));
+  assert.ok(points(description) <= 1024, `${points(description)} code points`);
+  const titles = Object.fromEntries(ids.map(id => [id, padded(`title ${id} `, 70)]));
+  const named = ids.filter(id => description.includes(titles[id]));
+  const left = ids.filter(id => !named.includes(id));
+  assert.ok(named.length > 0 && left.length > 0, `${named.length} named, ${left.length} left out`);
+  // Titles are named in hub id order, so the ones left out are the last that no longer fit.
+  assert.deepEqual(named, ids.slice(0, named.length));
+  // Every left-out title is reported by hub id with its keywords, and none would still fit.
+  for (const id of left) {
+    assert.deepEqual(synced.json.skipped[`topics/${id}`], [titles[id], `${id} first`, `${id} second`]);
+    assert.ok(points(description) + 2 + points(titles[id]) > 1024, `title ${id} would still fit`);
+    assert.ok(!description.includes(`${id} first`), `a keyword of ${id} is named without its title`);
+  }
+  // Titles come first and fill the description, so a keyword is named only where they left room;
+  // every keyword of a named hub is either named or reported.
+  for (const id of named) {
+    const keywords = [`${id} first`, `${id} second`];
+    assert.deepEqual(keywords.filter(keyword => !description.includes(keyword)), synced.json.skipped[`topics/${id}`] ?? [], id);
+  }
+});
+
+// spec: agent-installation / Too many topic names
+test('keywords overflow one description round by round, so every hub keeps its first before any gets its second', async t => {
+  const { base, workspace, run, agents } = await fixture(t);
+  assert.equal((await agents('install', '--agent', 'claude')).code, 0);
+  await rm(join(workspace, 'hubs/personal'), { recursive: true });
+  const ids = Array.from({ length: 8 }, (_, i) => `k${i + 1}`);
+  // Eight short titles, each with ten keywords of 40 code points: the titles fit, the keywords do not.
+  for (const id of ids) await addHub(workspace, id, { id: `topics/${id}`, title: `Topic ${id}`, keywords: Array.from({ length: 10 }, (_, n) => padded(`${id}-word${n} `, 40)) });
+  const synced = await run(['--root', workspace, 'repos', 'sync']);
+  assert.equal(synced.code, 0, JSON.stringify(synced.error));
+  const { description } = await frontmatter(topicSkillOf(base, 'claude'));
+  assert.ok(points(description) <= 1024, `${points(description)} code points`);
+  for (const id of ids) assert.ok(description.includes(`Topic ${id} (`), `${id}'s title is named`);
+  const keyword = (id, n) => padded(`${id}-word${n} `, 40);
+  // Rounds: the first keyword of every hub is named before the second of any.
+  for (const id of ids) assert.ok(description.includes(keyword(id, 0)), `${id}'s first keyword`);
+  const left = ids.flatMap(id => Array.from({ length: 10 }, (_, n) => [id, n]).filter(([, n]) => !description.includes(keyword(id, n))));
+  assert.ok(left.length > 0, 'some keywords did not fit');
+  const reported = Object.entries(synced.json.skipped).flatMap(([hub, names]) => names.map(name => [hub.replace('topics/', ''), name]));
+  assert.deepEqual(reported.map(([, name]) => name).sort(), left.map(([id, n]) => keyword(id, n)).sort());
+  // No hub is a round ahead of another that had a keyword left for that round, except where a
+  // name was too long for the room that remained.
+  const named = id => Array.from({ length: 10 }, (_, n) => n).filter(n => description.includes(keyword(id, n))).length;
+  const counts = ids.map(named);
+  assert.ok(Math.max(...counts) - Math.min(...counts) <= 1, JSON.stringify(counts));
+});
+
+// spec: agent-installation / Second workspace
+test('a my-hubs copy alone makes a second workspace conflict, and uninstall removes it', async t => {
+  const { base, env, workspace, run, agents } = await fixture(t);
+  assert.equal((await agents('install', '--agent', 'codex')).code, 0);
+  await rm(join(env.HOME, '.local/bin/context-kit'));
+  await rm(join(env.HOME, '.local/bin/context-kit.cmd'), { force: true });
+  const second = join(base, 'second');
+  assert.equal((await run(['init', second])).code, 0);
+  const refused = await run(['--root', second, 'agents', 'install', '--agent', 'claude']);
+  assert.equal(refused.error.code, 'WORKSPACE_CONFLICT');
+  assert.ok(refused.error.message.startsWith(`${join(env.HOME, '.agents/skills/my-hubs')} belongs to the workspace at ${workspace};`), refused.error.message);
+  assert.equal(await exists(join(base, 'claude/skills')), false, 'nothing written');
+  const removed = await agents('uninstall');
+  assert.equal(byAction(removed.json.results)['codex:skill:my-hubs'], 'removed');
+  assert.equal(await exists(join(env.HOME, '.agents/skills/my-hubs')), false);
 });

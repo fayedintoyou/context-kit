@@ -37,7 +37,31 @@ the hub root.
 
 `hub.json` holds what OKF does not: `id`, `description`, `documents` (the curated
 selection `context` returns), `skills`, `links` to other hubs, and optional
-`specStores`.
+`specStores`, `freshness`, `title` and `keywords`.
+
+## Naming a hub so agents find it
+
+An agent starts reading a hub when you mention its topic, because the generated
+`my-hubs` skill lists each of the workspace's own hubs by title and keywords in its
+description. `title` (at most 80 characters) is the hub's name there, and defaults to the
+last segment of its `id` with hyphens as spaces. `keywords` (at most 20, each at most 60
+characters) are other words you use for the topic, added after every hub's title as they
+fit the 1024-character description; the ones that don't fit are reported by hub id when
+the skill is rebuilt (`repos sync`, `agents install`).
+
+```json
+"title": "Garden notes", "keywords": ["compost", "seed swaps"]
+```
+
+A name holds no control or format character, newline or backtick, and a title or
+keyword that is blank, too long or repeated fails `validate` with `INVALID_MANIFEST`
+naming the field. `list_hubs` reports a hub's title and keywords when declared. A mounted
+hub is never named in `my-hubs`. A core older than this feature rejects a `hub.json` that
+has either field, so a teammate on an older core can't read or mount the hub until they
+upgrade.
+
+An agent reads a hub with the `get_context` tool or `context <hub-id>`, then `browse_hub`,
+`read_concept` and `search_context` (`browse`, `read` and `search` at a terminal).
 
 ## Freshness
 
