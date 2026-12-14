@@ -20,7 +20,7 @@ slices:
       - repository-context / Clone on open failures
       - repository-registry / Routing skill guidance
     depends_on: [hardened-clone]
-    paths: ["lib/repos.mjs", "lib/repo-context.mjs", "lib/operations.mjs", "bin/hub.mjs", "test/e2e/repo-context.test.mjs", "test/e2e/repos.test.mjs", "test/e2e/agents.test.mjs", "test/e2e/support/**", "docs/testing.md", "skills/context-kit/references/repositories.md", "skills/context-kit/references/commands.md", "openspec/changes/mention-anywhere/**"]
+    paths: ["lib/repos.mjs", "lib/repo-context.mjs", "lib/operations.mjs", "bin/hub.mjs", "test/e2e/repo-context.test.mjs", "test/e2e/repos.test.mjs", "test/e2e/agents.test.mjs", "test/e2e/support/**", ".github/workflows/checks.yml", "docs/testing.md", "skills/context-kit/references/repositories.md", "skills/context-kit/references/commands.md", "openspec/changes/mention-anywhere/**"]
   - id: clone-on-open-mcp
     title: open_repo clone argument, effective only on a write-enabled stdio server
     implements:

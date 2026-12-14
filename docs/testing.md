@@ -55,7 +55,7 @@ exercises. Prefer extending an end-to-end test.
 ## Windows
 
 The `windows` job in `.github/workflows/checks.yml` runs the link check and the
-`agents`, `instance`, `repos` and `workspace` suites natively on `windows-latest`
+`agents`, `instance`, `repo-context`, `repos` and `workspace` suites natively on `windows-latest`
 with Node 24, and is a required check. Helpers in `test/e2e/support/platform.mjs`
 keep tests portable:
 
@@ -80,6 +80,27 @@ keep tests portable:
     deleted file that is still open.
   - `repos`: *a main checkout whose path holds a newline is recorded through its
     worktree*: a Windows file name cannot hold a newline.
+  - `repo-context`: *when the record cannot be written the clone stays, and the next
+    open adopts it*: a directory's mode does not stop writes on Windows.
+  - `repo-context`, a symlink needs a privilege Windows runners lack: *a symlinked
+    CLAUDE.md gets a warning …*, *a tracked directory replaced by a symlink to
+    outside …*, *a pack lists only tracked files, never mentions untracked ones …*, *a
+    selected file, or its directory, replaced by a symlink makes the pack dirty*.
+  - `repo-context`, a path or file name Windows cannot hold: *opening 98 levels down
+    …*, *every mix of long metadata, deep subpaths and big trees …* and *declared
+    items at every bound …* pass its path length limit; *role excludes cover names
+    with newlines …* needs a newline in a file name; *the command to read a trimmed
+    context in full is shell-quoted …* needs `$(`, `/` and spaces in a concept name.
+  - `repo-context`, the test runs a POSIX shell or `/usr/bin` search path: *400 long
+    root file names fit 8 KiB …* (the expected listing command is quoted for one),
+    *omitted directories open on their own …*, *fsmonitor, clean and process filters,
+    hooks and injected git settings never run …*, *validate_hubs over HTTP reads no
+    checkout …* and the six `--check-mcp` tests (*with --check-mcp open and pack
+    report …*, *a probe that outlives its timeout …*, *each agent has an overall
+    deadline …*, *a relative PATH entry is never used …*, *open asks about only the MCP
+    names …*, *without --check-mcp …*), whose fake agent CLIs are POSIX scripts.
+  - `repo-context`: *the same commit checked out at two paths …*: the two checkouts
+    hash differently on Windows (not yet explained).
 
   Parts of three tests are skipped the same way: the unwritable half of *an
   unwritable or symlinked shared directory keeps every legacy Codex copy* (its

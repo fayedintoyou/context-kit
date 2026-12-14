@@ -31,14 +31,14 @@ network-free:
 
 ## 2. clone-on-open (depends on hardened-clone)
 
-- [ ] 2.1 In `lib/repos.mjs`, add `acquireCheckout(root, repository, { auto: true })`. It returns `{ status: 'cloned'|'recorded'|'refused'|'failed', code?, reason?, path? }`:
+- [x] 2.1 In `lib/repos.mjs`, add `acquireCheckout(root, repository, { auto: true })`. It returns `{ status: 'cloned'|'recorded'|'refused'|'failed', code?, reason?, path? }`:
   - Refuse a mounted repository (`CLONE_REFUSED`, reason `mounted`).
   - Refuse a transport outside https, ssh, `git+ssh` and scp-like, unless it is a workspace local or `file:` path (`CLONE_REFUSED`, reason `transport`).
   - Refuse a name that is not one safe path segment: no `.` or `..`, no separator or control character, no leading `-` or `.` (`CLONE_REFUSED`, reason `destination`).
   - When the default destination exists: adopt it if it is a checkout's top with a matching remote and `HEAD^{commit}` resolves (use `sealedGit`, exported from `lib/repo-context.mjs` or moved to a shared module); otherwise refuse with `DESTINATION_EXISTS`.
   - Otherwise create the destination with an exclusive `mkdir`, then clone with `hardenedClone`. On failure, remove the directory and return `CLONE_FAILED` with its category.
   - Record the checkout and refresh the generated skills only after success.
-- [ ] 2.2 In `lib/repo-context.mjs` `openRepository(..., { clone })`, decide whether to clone:
+- [x] 2.2 In `lib/repo-context.mjs` `openRepository(..., { clone })`, decide whether to clone:
   - It clones only when there is no record, or the recorded directory is gone.
   - With clone on, call `acquireCheckout`, then open the located checkout, adding `clone: { status }`.
   - A recorded directory that exists but is no longer a checkout's top is refused with `DESTINATION_EXISTS`, with no clone attempt.
@@ -46,10 +46,10 @@ network-free:
   - With clone off, return exactly today's result.
   - Keep the 8 KiB budget, and add a case for `clone` to the adversarial-metadata test.
   - Add a code comment that `execute()` can run open a second time when a mount pin moves, which adopts and never clones twice.
-- [ ] 2.3 In `lib/operations.mjs`, the CLI path passes `clone` from `--no-clone`. MCP `open_repo` in this slice passes `clone: false` and doesn't change; slice `clone-on-open-mcp` adds the argument.
-- [ ] 2.4 In `bin/hub.mjs`, add `--no-clone`, valid only for `repos open`, and update its usage line.
-- [ ] 2.5 Update the routing skill body (`routingSkill` in `lib/repos.mjs`): for a missing repository, say that `repos open <id>` clones it, then give `repos clone` and `repos locate`. Update the *Missing checkout guidance* test.
-- [ ] 2.6 Update the existing tests that would otherwise attempt a network clone or see a new `clone` field. Each one gets `--no-clone`, or asserts the new field where the test is about mounts:
+- [x] 2.3 In `lib/operations.mjs`, the CLI path passes `clone` from `--no-clone`. MCP `open_repo` in this slice passes `clone: false` and doesn't change; slice `clone-on-open-mcp` adds the argument.
+- [x] 2.4 In `bin/hub.mjs`, add `--no-clone`, valid only for `repos open`, and update its usage line.
+- [x] 2.5 Update the routing skill body (`routingSkill` in `lib/repos.mjs`): for a missing repository, say that `repos open <id>` clones it, then give `repos clone` and `repos locate`. Update the *Missing checkout guidance* test.
+- [x] 2.6 Update the existing tests that would otherwise attempt a network clone or see a new `clone` field. Each one gets `--no-clone`, or asserts the new field where the test is about mounts:
   - `test/e2e/repo-context.test.mjs`: *Not checked out here* (CLI `--no-clone`; the MCP call there still matches, since MCP doesn't clone in this slice), *Stale mapping*, and any other `repos open` of a missing repository (`grep -n "'open'" test/e2e/repo-context.test.mjs`).
   - `test/e2e/repos.test.mjs`:
     - around line 1716, *repos open through an alternate id …*: a mounted repository, so the result gains `clone` `{status: refused, code: CLONE_REFUSED, reason: mounted}`. Assert it, or pass `--no-clone`.
@@ -59,7 +59,7 @@ network-free:
 
     Each of those opens an unrecorded `https://github.com/example/…` repository, so pass `--no-clone`.
   - Grep every suite once more for `'repos', 'open'` and `open_repo` before finishing.
-- [ ] 2.7 New tests in `test/e2e/repo-context.test.mjs`:
+- [x] 2.7 New tests in `test/e2e/repo-context.test.mjs`:
   - *Mention clones and opens*, with a global `core.hooksPath` marker
   - *Stale record replaced by a clone*
   - *Existing checkout at the default place*
@@ -71,7 +71,7 @@ network-free:
   - *Unreachable upstream*
 
   For the two "git is never invoked" scenarios, put a logging `git` shim made with `fakeCli` first on the test's `PATH`. It appends its arguments to a log, then runs the real git. Assert that no `clone` was logged. The shim is test harness only.
-- [ ] 2.8 Update the docs:
+- [x] 2.8 Update the docs:
   - `skills/context-kit/references/repositories.md`: clone on open, `--no-clone`, mounted repositories need `repos clone`, the refusal and failure codes, the 10-minute timeout, no prompts, and that a partial directory left by a killed clone must be removed by hand.
   - `skills/context-kit/references/commands.md`: the same, briefly.
 

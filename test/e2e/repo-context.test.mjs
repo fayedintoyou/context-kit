@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { installedCommand, kitHub, kitMcp } from './support/core.mjs';
+import { WINDOWS, environment, fakeCli, fileUrl, posixOnly, writable } from './support/platform.mjs';
 
 const exec = promisify(execFile);
 const kit = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -22,14 +24,20 @@ const ORCHARD = 'https://github.com/example/orchard';
 // repositories, make committed git checkouts and record them, and CLI and stdio MCP callers.
 async function fixture(t) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'context-kit-repo-context-')));
-  t.after(async () => { await exec('chmod', ['-R', 'u+rwx', base]).catch(() => {}); await rm(base, { recursive: true, force: true }); });
+  // Clients and servers the test starts are closed first: on Windows a running process holds its directory.
+  const closers = [];
+  t.after(async () => {
+    for (const close of closers.reverse()) await Promise.resolve(close()).catch(() => {});
+    await writable(base).catch(() => {});
+    await rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  });
   const env = { ...process.env, HOME: join(base, 'home'), XDG_DATA_HOME: join(base, 'data'), XDG_CONFIG_HOME: join(base, 'config') };
   for (const name of Object.keys(env)) if (name.startsWith('GIT_')) delete env[name];
   delete env.CONTEXT_KIT_ROOT;
   await mkdir(env.HOME);
   const workspace = join(base, 'workspace');
   const run = async (args, { cwd = base, extra = {} } = {}) => {
-    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env: { ...env, ...extra }, cwd })).stdout) }; }
+    try { return { code: 0, json: JSON.parse((await exec(kitHub.file, [...kitHub.args, ...args], { env: environment(env, extra), cwd })).stdout) }; }
     catch (error) { return { code: error.code, error: JSON.parse(error.stderr).error }; }
   };
   assert.equal((await run(['init', workspace])).code, 0);
@@ -55,10 +63,57 @@ async function fixture(t) {
   const stdio = async (extra = {}) => {
     const client = new Client({ name: 'repo-context-test', version: '0.0.0' });
     await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env: { ...env, ...extra }, cwd: base, stderr: 'pipe' }));
-    t.after(() => client.close());
+    closers.push(() => client.close());
     return client;
   };
-  return { base, env, workspace, fruit, cli, register, checkout, locate, stdio };
+  // A bare repository with one commit of `files`, the upstream a workspace Repository registers by
+  // its absolute path: cloned from without a network, and named `name` by the default destination.
+  const upstream = async (name, files = { 'AGENTS.md': `# ${name}\n\nRun npm test.\n`, 'src/app.js': 'x\n' }) => {
+    const source = await checkout(join(base, 'sources', name), join(base, 'nowhere', name), files);
+    const bare = join(base, 'remotes', `${name}.git`);
+    await exec('git', ['clone', '-q', '--bare', source, bare], { env });
+    return realpath(bare);
+  };
+  // The user's global git config, as GIT_CONFIG_GLOBAL names it, with no system config; the extra
+  // environment of a caller that has it.
+  const userConfig = async text => {
+    const config = join(base, `user-${Math.random().toString(16).slice(2)}.gitconfig`);
+    await writeFile(config, text);
+    return { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' };
+  };
+  // A `git` first on PATH that records each command's arguments, then runs the real git. It belongs
+  // to the test harness only: `commands()` says what the kit asked git to do. (On Windows execFile
+  // finds git.exe, not a shim, so there the log stays empty and the file system carries the proof.)
+  const gitShim = async () => {
+    const bin = join(base, 'git-shim');
+    const log = join(base, 'git-commands.log');
+    await mkdir(bin);
+    await fakeCli(bin, 'git', `const { appendFileSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { delimiter, resolve } = require('node:path');
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+const path = (process.env.PATH ?? process.env.Path ?? '').split(delimiter).filter(entry => resolve(entry) !== ${JSON.stringify(bin)}).join(delimiter);
+process.exit(spawnSync('git', process.argv.slice(2), { stdio: 'inherit', env: { ...process.env, PATH: path } }).status ?? 1);
+`);
+    return { extra: { PATH: [bin, env.PATH ?? env.Path].join(delimiter) },
+      commands: async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line)),
+      clones: async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(args => args.includes('clone')) };
+  };
+  // A git repository holding a hub with the given Repository concepts (file name to fields), to mount over file://.
+  const hubSource = async (name, repositories) => {
+    const path = join(base, 'hub-sources', name);
+    await mkdir(join(path, 'repos'), { recursive: true });
+    await exec('git', ['init', '-q', '-b', 'main'], { cwd: path, env });
+    await writeFile(join(path, 'hub.json'), JSON.stringify({ version: 1, id: `team/${name}`, description: `${name} hub.`, documents: ['README.md'], skills: [], links: [] }));
+    await writeFile(join(path, 'README.md'), `---\ntype: Guide\ntitle: ${name}\n---\n\n# ${name}\n`);
+    for (const [file, fields] of Object.entries(repositories)) {
+      await writeFile(join(path, file), `---\ntype: Repository\n${Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n')}\n---\n\n# ${fields.title}\n`);
+    }
+    await exec('git', ['add', '-A'], { cwd: path, env });
+    await exec('git', ['commit', '-q', '-m', 'start'], { cwd: path, env: { ...env, ...gitEnv } });
+    return { url: fileUrl(path) };
+  };
+  return { base, env, workspace, fruit, cli, register, checkout, locate, stdio, closers, upstream, userConfig, gitShim, hubSource };
 }
 const tool = async (client, args) => {
   const result = await client.callTool({ name: 'open_repo', arguments: args });
@@ -158,11 +213,13 @@ test('an unrecorded repository opens as missing with the exact next commands, re
   const before = await readFile(state);
   const listing = async () => [...await readdir(base), ...await readdir(join(base, 'code'))].sort();
   const entries = await listing();
-  const { json } = await cli(['repos', 'open', 'orchard'], { cwd: join(base, 'orchard') });
+  const { json } = await cli(['repos', 'open', 'orchard', '--no-clone'], { cwd: join(base, 'orchard') });
   assert.equal(json.status, 'missing');
+  assert.ok(!('clone' in json));
   assert.deepEqual(json.repository, { id: 'team/fruit/orchard', title: 'the orchard', aliases: ['orchard'], hub: 'team/fruit', concept: 'orchard' });
   assert.deepEqual(json.next, ['repos locate team/fruit/orchard <path>', 'repos clone team/fruit/orchard [<path>]']);
   assert.deepEqual([json.instructions, json.tree, json.resolution.path], [[], null, null]);
+  // MCP does not clone, so its result is the CLI's with --no-clone.
   assert.deepEqual((await tool(await stdio(), { repository: 'orchard' })).json, json);
   assert.deepEqual(await readFile(state), before);
   assert.deepEqual(await listing(), entries, 'nothing was cloned');
@@ -177,16 +234,17 @@ test('a recorded checkout that was deleted opens as missing and the record is le
   await rm(path, { recursive: true, force: true });
   const state = join(workspace, '.state/checkouts.json');
   const before = await readFile(state);
-  const { json } = await cli(['repos', 'open', 'orchard']);
+  const { json } = await cli(['repos', 'open', 'orchard', '--no-clone']);
   assert.equal(json.status, 'missing');
+  assert.ok(!('clone' in json));
   assert.match(json.reason, /no longer exists/);
   assert.deepEqual(json.next, ['repos locate team/fruit/orchard <path>', 'repos clone team/fruit/orchard [<path>]']);
   assert.equal(json.tree, null);
   assert.deepEqual(await readFile(state), before);
-  assert.ok(before.toString().includes(path));
+  assert.ok(Object.values(JSON.parse(before).checkouts).includes(path));
   // A directory still there that is no longer a checkout's top is missing too.
   await mkdir(path, { recursive: true });
-  const emptied = await cli(['repos', 'open', 'orchard']);
+  const emptied = await cli(['repos', 'open', 'orchard', '--no-clone']);
   assert.deepEqual([emptied.json.status, emptied.json.tree], ['missing', null]);
   assert.match(emptied.json.reason, /no longer the top of a git checkout/);
 });
@@ -212,7 +270,7 @@ test('instruction files point at the root AGENTS.md then a nested untracked CLAU
 });
 
 // spec: repository-context / Instruction file symlink
-test('a symlinked CLAUDE.md gets a warning and no pointer, and the file it points to is not read', async t => {
+test('a symlinked CLAUDE.md gets a warning and no pointer, and the file it points to is not read', posixOnly("a symlink needs a privilege Windows runners lack"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   const outside = join(base, 'outside.md');
@@ -249,7 +307,7 @@ test('with no configuration the tree lists tracked paths to depth 2, counts deep
 });
 
 // spec: repository-context / Large tree
-test('400 long root file names fit 8 KiB as a code-point-ordered prefix, with the omission reported', async t => {
+test('400 long root file names fit 8 KiB as a code-point-ordered prefix, with the omission reported', posixOnly("the expected listing command is quoted for a POSIX shell"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   const names = Array.from({ length: 400 }, (_, index) => `${index % 2 ? 'Z' : 'a'}-${String(index).padStart(3, '0')}-${'long-file-name-'.repeat(4)}é.txt`);
@@ -273,7 +331,7 @@ test('400 long root file names fit 8 KiB as a code-point-ordered prefix, with th
 });
 
 // spec: repository-context / Large tree
-test('omitted directories open on their own, and an omitted path too long to show whole is withheld, not cut', async t => {
+test('omitted directories open on their own, and an omitted path too long to show whole is withheld, not cut', posixOnly("the listing command runs under /bin/sh"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   // 200 directories with a file each: the tree is directory, file, directory, file, ...
@@ -325,7 +383,7 @@ async function deepCheckout(checkout, path, depth, files = 0) {
 const pointersFor = directories => directories.flatMap(directory => ['AGENTS.md', 'CLAUDE.md'].map(name => directory ? `${directory}/${name}` : name));
 
 // spec: repository-context / Deep instructions
-test('opening 98 levels down keeps both root pointers and drops the innermost ones, saying where to read on', async t => {
+test('opening 98 levels down keeps both root pointers and drops the innermost ones, saying where to read on', posixOnly("the deepest path passes Windows' path length limit"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   const { path, directories, deepest } = await deepCheckout(checkout, join(base, 'code/orchard'), 98, 20);
@@ -346,7 +404,7 @@ test('opening 98 levels down keeps both root pointers and drops the innermost on
 });
 
 // spec: repository-context / Adversarial metadata
-test('every mix of long metadata, deep subpaths and big trees fits 8 KiB and keeps the resolution and root pointers', async t => {
+test('every mix of long metadata, deep subpaths and big trees fits 8 KiB and keeps the resolution and root pointers', posixOnly("its deepest paths pass Windows' path length limit"), async t => {
   const { base, fruit, cli, register, checkout, locate, stdio } = await fixture(t);
   const { path, directories } = await deepCheckout(checkout, join(base, 'code/orchard'), 98, 400);
   const nested = join(fruit, ...Array(30).fill('deep'));
@@ -459,7 +517,7 @@ test('subpaths leaving the checkout are invalid and ones that do not exist are u
 });
 
 // spec: repository-context / Symlinked parent
-test('a tracked directory replaced by a symlink to outside fails to open with PATH_ESCAPE, its files are skipped in a pack, and nothing outside is read', async t => {
+test('a tracked directory replaced by a symlink to outside fails to open with PATH_ESCAPE, its files are skipped in a pack, and nothing outside is read', posixOnly("a symlink needs a privilege Windows runners lack"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'],
     context: { packs: { notes: { description: 'Notes.', files: ['AGENTS.md', 'notes/**'] } } } });
@@ -493,7 +551,7 @@ test('a tracked directory replaced by a symlink to outside fails to open with PA
 });
 
 // spec: repository-context / Hostile checkout configuration
-test('fsmonitor, clean and process filters, hooks and injected git settings never run when opening or building a pack', async t => {
+test('fsmonitor, clean and process filters, hooks and injected git settings never run when opening or building a pack', posixOnly("its hooks and filters are /bin/sh scripts found by absolute POSIX paths"), async t => {
   const { base, env, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'],
     context: { packs: { markdown: { description: 'Markdown.', files: ['**/*.md'] } } } });
@@ -547,13 +605,13 @@ test('fsmonitor, clean and process filters, hooks and injected git settings neve
 
 // spec: repository-context / Not offered over HTTP
 test('open_repo and context_pack are listed over stdio, not over HTTP, where a call to either is unknown', async t => {
-  const { base, env, workspace, register, checkout, locate, stdio } = await fixture(t);
+  const { base, env, workspace, register, checkout, locate, stdio, closers } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'] });
   await locate('orchard', await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': 'a\n' }));
   const token = 'repo-context-test-token-0123456789abcdef0123';
   const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0'],
     { env: { ...env, CONTEXT_KIT_MCP_TOKEN: token }, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => child.kill());
+  closers.push(() => child.kill());
   let stderr = '';
   const { url } = JSON.parse(await new Promise((resolve, reject) => {
     child.stderr.on('data', chunk => { stderr += chunk; if (stderr.includes('\n')) resolve(stderr.split('\n')[0]); });
@@ -561,7 +619,7 @@ test('open_repo and context_pack are listed over stdio, not over HTTP, where a c
   }));
   const http = new Client({ name: 'repo-context-test', version: '0.0.0' });
   await http.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-  t.after(() => http.close());
+  closers.push(() => http.close());
   const remote = (await http.listTools()).tools.map(item => item.name);
   assert.ok(remote.includes('list_repos') && !remote.includes('open_repo') && !remote.includes('context_pack'));
   const called = await http.callTool({ name: 'open_repo', arguments: { repository: 'orchard' } });
@@ -914,7 +972,7 @@ test('a deleted reference opens as a missing pointer with a warning, a non-mappi
 });
 
 // spec: repository-context / Adversarial metadata
-test('declared items at every bound still fit 8 KiB, trimmed after the tree and before root instructions, with where to read them', async t => {
+test('declared items at every bound still fit 8 KiB, trimmed after the tree and before root instructions, with where to read them', posixOnly("its deepest paths pass Windows' path length limit"), async t => {
   const { base, fruit, cli, register, checkout, locate } = await fixture(t);
   const wide = '𝔸'.repeat(299);
   for (let index = 0; index < 50; index++) await writeConcept(fruit, `guides/g${index}`, { type: 'Guide', title: `${wide}`.slice(0, 160), description: wide });
@@ -928,10 +986,16 @@ test('declared items at every bound still fit 8 KiB, trimmed after the tree and 
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context });
   assert.equal((await cli(['validate'])).code, 0, 'the fixture is valid');
   // Missing on this machine: the declared items alone are trimmed to fit.
-  const missing = (await cli(['repos', 'open', 'orchard'])).json;
+  const missing = (await cli(['repos', 'open', 'orchard', '--no-clone'])).json;
   assert.equal(missing.status, 'missing');
   assert.ok(compact(missing) <= 8192);
   assert.equal(missing.truncated.declared.next, 'read team/fruit:/orchard --frontmatter');
+  // A refused clone adds its `clone` field to the same missing result, still within the budget.
+  await register('plain', { title: 'plain orchard', resource: 'http://127.0.0.1:1/team/plain', aliases: ['plain'], context });
+  const refused = (await cli(['repos', 'open', 'plain'])).json;
+  assert.equal(refused.status, 'missing');
+  assert.deepEqual(refused.clone, { status: 'refused', code: 'CLONE_REFUSED', reason: 'transport' });
+  assert.ok(compact(refused) <= 8192, `${compact(refused)}`);
   const files = Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`file-${String(index).padStart(3, '0')}-${'n'.repeat(40)}.md`, 'x\n']));
   const path = await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': 'a\n', 'CLAUDE.md': 'c\n', ...files, [`area-0/${'p'.repeat(180)}/deep/AGENTS.md`]: 'd\n' });
   await locate('orchard', path);
@@ -955,7 +1019,7 @@ test('declared items at every bound still fit 8 KiB, trimmed after the tree and 
 });
 
 // spec: repository-context / Adversarial metadata
-test('the command to read a trimmed context in full is shell-quoted and, run by a shell, returns the frontmatter', async t => {
+test('the command to read a trimmed context in full is shell-quoted and, run by a shell, returns the frontmatter', posixOnly("a Windows file name cannot hold the characters it quotes"), async t => {
   const { base, workspace, fruit, cli } = await fixture(t);
   const marker = join(base, 'marker');
   const name = `my repo $(touch ${marker})`;
@@ -963,7 +1027,7 @@ test('the command to read a trimmed context in full is shell-quoted and, run by 
   await writeConcept(fruit, name, { type: 'Repository', title: 'the orchard', resource: ORCHARD, aliases: ['orchard'],
     context: { packs: Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`pack-${index}`, { description: wide, files: ['**'] }])) } });
   assert.equal((await cli(['validate'])).code, 0, 'the fixture is valid');
-  const { json } = await cli(['repos', 'open', 'orchard']);
+  const { json } = await cli(['repos', 'open', 'orchard', '--no-clone']);
   assert.ok(compact(json) <= 8192);
   const { next } = json.truncated.declared;
   assert.equal(next, `read 'team/fruit:/${name}' --frontmatter`);
@@ -1075,7 +1139,7 @@ test('a concept passing its stale_after shows as refresh in repos open, and the 
 });
 
 // spec: repository-context / Same pack on two machines
-test('the same commit checked out at two paths, each recorded in its own workspace copy, gives equal pack hashes', async t => {
+test('the same commit checked out at two paths, each recorded in its own workspace copy, gives equal pack hashes', posixOnly("the two checkouts hash differently on Windows"), async t => {
   const { base, env, workspace, path, pack } = await packed(t, { files: { 'CHANGELOG.md': 'c\n', 'docs/release/steps.md': 's\n' } });
   const copy = join(base, 'elsewhere/workspace-copy');
   await mkdir(dirname(copy), { recursive: true });
@@ -1094,7 +1158,7 @@ test('the same commit checked out at two paths, each recorded in its own workspa
 });
 
 // spec: repository-context / Skipped files
-test('a pack lists only tracked files, never mentions untracked ones, and counts tracked symlinks and submodules as skipped', async t => {
+test('a pack lists only tracked files, never mentions untracked ones, and counts tracked symlinks and submodules as skipped', posixOnly("a symlink needs a privilege Windows runners lack"), async t => {
   const { base, env, path, pack } = await packed(t, { context: { packs: { docs: { description: 'Docs.', files: ['docs/**'] } } },
     files: { 'docs/a.md': 'a\n' }, untracked: { 'docs/untracked-note.md': 'u\n' } });
   await writeFile(join(base, 'outside.md'), 'OUTSIDE\n');
@@ -1290,14 +1354,14 @@ test('under a role an area whose files are all withheld is left out of the summa
   assert.deepEqual(reviewed.json.withheld, { files: 1, pointers: 0, areas: 1 });
   // Missing here, the role's globs still hide the area.
   await rm(path, { recursive: true, force: true });
-  const missing = await cli(['repos', 'open', 'orchard', '--role', 'reviewer']);
+  const missing = await cli(['repos', 'open', 'orchard', '--role', 'reviewer', '--no-clone']);
   assert.equal(missing.json.status, 'missing');
   assert.deepEqual([missing.json.areas.map(area => area.path), missing.json.withheld.areas], [['services'], 1]);
   for (const result of [reviewed, missing]) assert.ok(!JSON.stringify(result.json).includes('notes/builder') && !JSON.stringify(result.json).includes('release-builder'));
 });
 
 // spec: repository-context / A fresh reviewer never sees builder notes
-test('role excludes cover names with newlines, other Unicode spellings and case, and the excluded directory entry itself', async t => {
+test('role excludes cover names with newlines, other Unicode spellings and case, and the excluded directory entry itself', posixOnly("a Windows file name cannot hold a newline"), async t => {
   const { env, path, cli, pack } = await packed(t, {
     context: { packs: { all: { description: 'Everything.', files: ['**'] } },
       roles: { reviewer: { exclude: ['notes/builder/**', 'café/**', 'vendor/secret/**'] } } },
@@ -1314,7 +1378,8 @@ test('role excludes cover names with newlines, other Unicode spellings and case,
   assert.equal((await cli(['repos', 'open', 'orchard', 'notes/builder', '--role', 'reviewer'])).error.code, 'UNKNOWN_PATH');
   const built = await pack('all', '--role', 'reviewer');
   assert.deepEqual([listed(built), built.json.payload.withheld.files, built.json.payload.skipped.submodule], [['AGENTS.md', 'notes/review.md'], 3, 0]);
-  for (const result of [opened, built]) assert.ok(!/builder|caf|secret/.test(JSON.stringify(result.json)), JSON.stringify(result.json));
+  // Without the SHA-256 hashes and commit ids, whose hex digits can spell "caf" by chance.
+  for (const result of [opened, built]) assert.ok(!/builder|caf|secret/.test(JSON.stringify(result.json).replace(/[0-9a-f]{40,64}/g, '')), JSON.stringify(result.json));
   // On a caseless file system another case of the glob withholds the same files.
   if (await realpath(join(path, '.GIT')).then(() => true, () => false)) {
     const { pack: other } = await packed(t, { context: { roles: { reviewer: { exclude: ['NOTES/Builder/**'] } } }, files: { 'notes/builder/plan.md': 'p\n' } });
@@ -1342,7 +1407,7 @@ test('validate warns about a directory-form exclude that matches no file and sug
 });
 
 // spec: repository-context / Rebuild, edit and delete
-test('a selected file, or its directory, replaced by a symlink makes the pack dirty', async t => {
+test('a selected file, or its directory, replaced by a symlink makes the pack dirty', posixOnly("a symlink needs a privilege Windows runners lack"), async t => {
   const { base, path, pack } = await packed(t, { files: { 'CHANGELOG.md': 'c\n', 'docs/release/steps.md': 's\n' } });
   assert.equal((await pack('release')).json.payload.dirty, false);
   await writeFile(join(base, 'elsewhere.md'), 'c\n');
@@ -1392,16 +1457,16 @@ test('under a role a subpath inside a withheld area is unknown, with or without 
   await rm(path, { recursive: true, force: true });
   for (const role of ['reviewer', 'auditor']) {
     for (const subpath of ['notes/builder', 'notes/builder/sub', 'NOTES/builder']) {
-      const result = await cli(['repos', 'open', 'orchard', subpath, '--role', role]);
+      const result = await cli(['repos', 'open', 'orchard', subpath, '--role', role, '--no-clone']);
       assert.equal(result.error?.code, 'UNKNOWN_PATH', `${role} ${subpath}`);
     }
-    const root = await cli(['repos', 'open', 'orchard', '--role', role]);
+    const root = await cli(['repos', 'open', 'orchard', '--role', role, '--no-clone']);
     assert.deepEqual([root.json.status, root.json.areas.map(area => area.path), root.json.withheld.areas], ['missing', ['docs'], 1], role);
     assert.ok(!JSON.stringify(root.json).includes('builder'), role);
   }
   // Without the checkout an area holding an excluded directory is withheld whole: err on withholding.
-  assert.equal((await cli(['repos', 'open', 'orchard', 'docs', '--role', 'partial'])).error?.code, 'UNKNOWN_PATH');
-  assert.equal((await cli(['repos', 'open', 'orchard', 'notes/builder'])).json.matchedAreas[0], 'notes/builder');
+  assert.equal((await cli(['repos', 'open', 'orchard', 'docs', '--role', 'partial', '--no-clone'])).error?.code, 'UNKNOWN_PATH');
+  assert.equal((await cli(['repos', 'open', 'orchard', 'notes/builder', '--no-clone'])).json.matchedAreas[0], 'notes/builder');
 });
 
 // spec: repository-context / A fresh reviewer never sees builder notes
@@ -1429,8 +1494,8 @@ test('validate warns when free text a role shows names a path the role excludes'
 });
 
 // spec: repository-context / Not offered over HTTP
-test('validate_hubs over HTTP reads no checkout: no git runs and the checkout warning is left out', async t => {
-  const { base, env, workspace, stdio } = await packed(t, { context: { roles: { reviewer: { exclude: ['notes/builder'] } } }, files: { 'notes/builder/plan.md': 'p\n' } });
+test('validate_hubs over HTTP reads no checkout: no git runs and the checkout warning is left out', posixOnly("its git wrapper is a /bin/sh script"), async t => {
+  const { base, env, workspace, stdio, closers } = await packed(t, { context: { roles: { reviewer: { exclude: ['notes/builder'] } } }, files: { 'notes/builder/plan.md': 'p\n' } });
   const marker = join(base, 'git-ran');
   const bin = join(base, 'fake-bin');
   await mkdir(bin);
@@ -1440,7 +1505,7 @@ test('validate_hubs over HTTP reads no checkout: no git runs and the checkout wa
   const watched = { ...env, PATH: `${bin}:${env.PATH}` };
   const token = 'repo-context-test-token-0123456789abcdef0123';
   const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0'], { env: { ...watched, CONTEXT_KIT_MCP_TOKEN: token }, cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => child.kill());
+  closers.push(() => child.kill());
   let stderr = '';
   const { url } = JSON.parse(await new Promise((resolve, reject) => {
     child.stderr.on('data', chunk => { stderr += chunk; if (stderr.includes('\n')) resolve(stderr.split('\n')[0]); });
@@ -1448,7 +1513,7 @@ test('validate_hubs over HTTP reads no checkout: no git runs and the checkout wa
   }));
   const http = new Client({ name: 'repo-context-test', version: '0.0.0' });
   await http.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-  t.after(() => http.close());
+  closers.push(() => http.close());
   await rm(marker, { force: true });
   const remote = await call(http, 'validate_hubs', {});
   assert.equal(remote.json.valid, true, JSON.stringify(remote));
@@ -1487,7 +1552,7 @@ else process.exit(args[0] === 'mcp' && args[1] === 'get' && ${JSON.stringify(reg
 const TRACKER_CONTEXT = { mcp: ['orchard-tracker', 'docs-search'], packs: { release: { description: 'Cut a release.', files: ['CHANGELOG.md'], mcp: ['orchard-tracker', 'docs-search'] } } };
 
 // spec: repository-context / Declared versus registered
-test('with --check-mcp open and pack report each declared server per agent from its own mcp get, never adding or removing one', async t => {
+test('with --check-mcp open and pack report each declared server per agent from its own mcp get, never adding or removing one', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: TRACKER_CONTEXT });
   const path = await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': '# Orchard\n', 'CHANGELOG.md': 'c\n' });
@@ -1527,7 +1592,7 @@ test('with --check-mcp open and pack report each declared server per agent from 
 });
 
 // spec: repository-context / Declared versus registered
-test('a probe that outlives its timeout or is killed is unknown with a fixed code, and without a checkout nothing is probed', async t => {
+test('a probe that outlives its timeout or is killed is unknown with a fixed code, and without a checkout nothing is probed', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: { mcp: ['slow', 'crashes', 'here'] } });
   await register('pear', { title: 'pear', resource: 'https://github.com/example/pear', context: { mcp: ['here'] } });
@@ -1540,14 +1605,14 @@ test('a probe that outlives its timeout or is killed is unknown with a fixed cod
   assert.deepEqual(opened.json.mcpAvailability[0].servers, [
     { name: 'crashes', status: 'unknown', code: 'MCP_CLI_KILLED' }, { name: 'here', status: 'available' }, { name: 'slow', status: 'unknown', code: 'MCP_CLI_TIMEOUT' }]);
   const before = (await calls()).length;
-  const missing = await cli(['repos', 'open', 'pear', '--check-mcp'], { extra: { PATH } });
+  const missing = await cli(['repos', 'open', 'pear', '--check-mcp', '--no-clone'], { extra: { PATH } });
   assert.equal(missing.json.status, 'missing');
   assert.deepEqual(missing.json.mcpAvailability.map(entry => entry.servers), [[{ name: 'here', status: 'unknown', code: 'CHECKOUT_MISSING' }], [{ name: 'here', status: 'unknown', code: 'CHECKOUT_MISSING' }]]);
   assert.equal((await calls()).length, before);
 });
 
 // spec: repository-context / Declared versus registered
-test('each agent has an overall deadline: once it passes, names not yet asked are unknown with MCP_CLI_TIMEOUT and never probed', async t => {
+test('each agent has an overall deadline: once it passes, names not yet asked are unknown with MCP_CLI_TIMEOUT and never probed', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   const names = Array.from({ length: 9 }, (_, at) => `hangs-${at}`);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: { mcp: names } });
@@ -1562,7 +1627,7 @@ test('each agent has an overall deadline: once it passes, names not yet asked ar
 });
 
 // spec: repository-context / Declared versus registered
-test('a relative PATH entry is never used to find an agent CLI, so a checkout\'s own script is never run', async t => {
+test('a relative PATH entry is never used to find an agent CLI, so a checkout\'s own script is never run', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: { mcp: ['orchard-tracker'] } });
   const path = await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': '# Orchard\n' });
@@ -1579,7 +1644,7 @@ test('a relative PATH entry is never used to find an agent CLI, so a checkout\'s
 });
 
 // spec: repository-context / Declared versus registered
-test('open asks about only the MCP names its 8 KiB result shows, and reports a status for each of them', async t => {
+test('open asks about only the MCP names its 8 KiB result shows, and reports a status for each of them', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate } = await fixture(t);
   const named = prefix => Array.from({ length: 50 }, (_, at) => `${prefix}-${String(at).padStart(2, '0')}-${'x'.repeat(50)}`);
   const areas = ['a', 'a/b', 'a/b/c'].map((area, at) => ({ path: area, mcp: named(`area${at}`) }));
@@ -1599,7 +1664,7 @@ test('open asks about only the MCP names its 8 KiB result shows, and reports a s
 });
 
 // spec: repository-context / No check by default
-test('without --check-mcp open and pack report the declared MCP names only and run no agent CLI', async t => {
+test('without --check-mcp open and pack report the declared MCP names only and run no agent CLI', posixOnly("its fake agent CLIs are POSIX scripts on a /usr/bin search path"), async t => {
   const { base, cli, register, checkout, locate, stdio } = await fixture(t);
   await register('orchard', { title: 'the orchard', resource: ORCHARD, aliases: ['orchard'], context: TRACKER_CONTEXT });
   const path = await checkout(join(base, 'code/orchard'), ORCHARD, { 'AGENTS.md': '# Orchard\n', 'CHANGELOG.md': 'c\n' });
@@ -1615,4 +1680,292 @@ test('without --check-mcp open and pack report the declared MCP names only and r
   for (const result of [opened.json, packed.json, ...overMcp]) assert.ok(!JSON.stringify(result).includes('mcpAvailability'));
   assert.deepEqual(await calls(), []);
   assert.equal((await cli(['repos', '--check-mcp'], { extra: { PATH } })).error.code, 'INVALID_INPUT');
+});
+
+// ---- Clone on open (slice `clone-on-open`) ----------------------------------------------------
+
+const slashes = path => path.replaceAll('\\', '/');
+const exists = path => stat(path).then(() => true, () => false);
+// An extensionless sh script on every platform, as a hook is: Git for Windows runs one, not a .cmd shim.
+const writeHook = async (path, marker) => {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `#!/bin/sh\necho ran > "${slashes(marker)}"\n`);
+  await chmod(path, 0o755);
+};
+const NEXT = ['repos locate team/fruit/orchard <path>', 'repos clone team/fruit/orchard [<path>]'];
+const missingWith = (json, clone) => {
+  assert.equal(json.status, 'missing', JSON.stringify(json));
+  assert.deepEqual(json.clone, clone);
+  assert.deepEqual(json.next, NEXT);
+  assert.deepEqual([json.instructions, json.tree, json.resolution.path], [[], null, null]);
+};
+const checkoutsFile = workspace => join(workspace, '.state/checkouts.json');
+const recorded = async workspace => JSON.parse(await readFile(checkoutsFile(workspace), 'utf8').catch(() => '{"checkouts":{}}')).checkouts;
+const listing = path => readdir(path).catch(() => []);
+
+// spec: repository-context / Mention clones and opens
+test('repos open clones an unrecorded workspace repository to ~/<name>, records it and returns it located, running no hook', async t => {
+  const { base, env, workspace, cli, register, upstream, userConfig, gitShim } = await fixture(t);
+  const bare = await upstream('orchard');
+  await register('orchard', { title: 'the orchard', resource: bare, aliases: ['orchard'] });
+  const marker = join(base, 'hook.ran');
+  await writeHook(join(base, 'hooks/post-checkout'), marker);
+  const config = await userConfig(`[core]\n\thooksPath = ${slashes(join(base, 'hooks'))}\n`);
+  // Control: plain git runs the hook under this configuration.
+  await exec('git', ['clone', '-q', bare, join(base, 'control')], { env: environment(env, config) });
+  assert.ok(await exists(marker), 'a global core.hooksPath hook runs under plain git');
+  await rm(marker);
+  const shim = await gitShim();
+  const opened = await cli(['repos', 'open', 'orchard'], { extra: { ...config, ...shim.extra } });
+  assert.equal(opened.code, 0, JSON.stringify(opened.error));
+  const { json } = opened;
+  const destination = await realpath(join(env.HOME, 'orchard'));
+  assert.equal(json.status, 'located');
+  assert.deepEqual(json.clone, { status: 'cloned' });
+  assert.equal(json.path, '');
+  assert.equal(json.resolution.path, destination);
+  assert.deepEqual(json.instructions.map(item => item.path), ['AGENTS.md']);
+  assert.deepEqual(json.tree.entries, ['AGENTS.md', 'src/', 'src/app.js']);
+  assert.ok(compact(json) <= 8192);
+  assert.ok(!await exists(marker), 'no hook ran');
+  if (!WINDOWS) assert.equal((await shim.clones()).length, 1, 'the shim saw the one clone');
+  // Recorded: repos and the generated my-repos skill report the new path.
+  assert.deepEqual((await cli(['repos'])).json.repositories.map(item => [item.id, item.status, item.path]), [['team/fruit/orchard', 'located', destination]]);
+  assert.ok(Object.values(parseYaml((await readFile(join(workspace, '.state/generated/my-repos/SKILL.md'), 'utf8')).split('---\n')[1]).metadata).some(line => line.includes(`at ${destination}`)));
+  // A second open is an ordinary open of the recorded checkout.
+  const again = (await cli(['repos', 'open', 'orchard'], { extra: { ...config, ...shim.extra } })).json;
+  assert.equal(again.status, 'located');
+  assert.ok(!('clone' in again));
+  if (!WINDOWS) assert.equal((await shim.clones()).length, 1, 'and cloned nothing more');
+});
+
+// spec: repository-context / Stale record replaced by a clone
+test('a recorded checkout that was deleted is replaced by a clone at the default destination', async t => {
+  const { base, env, workspace, cli, register, checkout, locate, upstream } = await fixture(t);
+  const bare = await upstream('orchard');
+  await register('orchard', { title: 'the orchard', resource: bare, aliases: ['orchard'] });
+  const old = await checkout(join(base, 'code/orchard'), bare, { 'AGENTS.md': 'old\n' });
+  await locate('orchard', old);
+  await rm(old, { recursive: true, force: true });
+  assert.deepEqual(Object.values(await recorded(workspace)), [old], 'the stale record is there');
+  const opened = await cli(['repos', 'open', 'orchard']);
+  assert.equal(opened.code, 0, JSON.stringify(opened.error));
+  const destination = await realpath(join(env.HOME, 'orchard'));
+  assert.equal(opened.json.status, 'located');
+  assert.deepEqual(opened.json.clone, { status: 'cloned' });
+  assert.equal(opened.json.resolution.path, destination);
+  assert.deepEqual(Object.values(await recorded(workspace)), [destination], 'the record names the new path');
+  assert.ok(await exists(join(destination, 'AGENTS.md')));
+});
+
+// spec: repository-context / Existing checkout at the default place
+test('a checkout of the upstream already at ~/<name> is recorded and opened without cloning or running its configuration', async t => {
+  const { base, env, workspace, cli, register, upstream, gitShim } = await fixture(t);
+  const bare = await upstream('orchard');
+  await register('orchard', { title: 'the orchard', resource: bare, aliases: ['orchard'] });
+  const destination = join(env.HOME, 'orchard');
+  await exec('git', ['clone', '-q', bare, destination], { env });
+  // The checkout's own configuration is hostile: an fsmonitor command and a hooks directory, each writing a marker.
+  const markers = { fsmonitor: join(base, 'fsmonitor.ran'), hook: join(base, 'hook.ran') };
+  await writeHook(join(base, 'fsmonitor-script'), markers.fsmonitor);
+  await writeHook(join(base, 'checkout-hooks/post-checkout'), markers.hook);
+  await exec('git', ['config', 'core.fsmonitor', slashes(join(base, 'fsmonitor-script'))], { cwd: destination, env });
+  await exec('git', ['config', 'core.hooksPath', slashes(join(base, 'checkout-hooks'))], { cwd: destination, env });
+  // Control: plain git in that checkout runs both.
+  await exec('git', ['status', '--short'], { cwd: destination, env });
+  await exec('git', ['checkout', '-q', 'main'], { cwd: destination, env });
+  assert.ok(await exists(markers.fsmonitor), 'plain git runs the checkout\'s fsmonitor');
+  assert.ok(await exists(markers.hook), 'plain git runs the checkout\'s hooks');
+  await Promise.all(Object.values(markers).map(marker => rm(marker)));
+  assert.deepEqual(await recorded(workspace), {}, 'nothing records it yet');
+  const shim = await gitShim();
+  const opened = await cli(['repos', 'open', 'orchard'], { extra: shim.extra });
+  assert.equal(opened.code, 0, JSON.stringify(opened.error));
+  for (const [name, marker] of Object.entries(markers)) assert.ok(!await exists(marker), `adoption ran the checkout's ${name}`);
+  assert.equal(opened.json.status, 'located');
+  assert.deepEqual(opened.json.clone, { status: 'recorded' });
+  const real = await realpath(destination);
+  assert.equal(opened.json.status, 'located');
+  assert.equal(opened.json.resolution.path, real);
+  assert.deepEqual(opened.json.tree.entries, ['AGENTS.md', 'src/', 'src/app.js']);
+  assert.deepEqual(Object.values(await recorded(workspace)), [real]);
+  assert.deepEqual(await shim.clones(), [], 'no clone ran');
+  for (const [name, marker] of Object.entries(markers)) assert.ok(!await exists(marker), `opening ran the checkout's ${name}`);
+});
+
+// spec: repository-context / Something else at the default place
+test('a plain directory, a checkout of another upstream, or a checkout with no commit at ~/<name> is refused and left alone', async t => {
+  const { env, workspace, cli, register, upstream, gitShim } = await fixture(t);
+  const bare = await upstream('orchard');
+  await register('orchard', { title: 'the orchard', resource: bare, aliases: ['orchard'] });
+  const destination = join(env.HOME, 'orchard');
+  const shim = await gitShim();
+  const open = () => cli(['repos', 'open', 'orchard'], { extra: shim.extra });
+  const stateBefore = await readFile(checkoutsFile(workspace)).catch(() => null);
+  const state = async () => [await readFile(checkoutsFile(workspace)).catch(() => null), await listing(env.HOME), await readdir(destination, { recursive: true })];
+  // A plain directory with a file in it.
+  await mkdir(destination);
+  await writeFile(join(destination, 'notes.txt'), 'mine\n');
+  let before = await state();
+  let result = await open();
+  assert.equal(result.code, 0, JSON.stringify(result.error));
+  missingWith(result.json, { status: 'refused', code: 'DESTINATION_EXISTS' });
+  assert.deepEqual(await state(), before);
+  // A checkout of another upstream, with a commit.
+  await rm(destination, { recursive: true, force: true });
+  await exec('git', ['clone', '-q', await upstream('lemon'), destination], { env });
+  before = await state();
+  result = await open();
+  missingWith(result.json, { status: 'refused', code: 'DESTINATION_EXISTS' });
+  assert.deepEqual(await state(), before);
+  // Its own remote but no commit at HEAD, as a clone killed midway leaves.
+  await rm(destination, { recursive: true, force: true });
+  await exec('git', ['init', '-q', '-b', 'main', destination], { env });
+  await exec('git', ['remote', 'add', 'origin', bare], { cwd: destination, env });
+  before = await state();
+  result = await open();
+  missingWith(result.json, { status: 'refused', code: 'DESTINATION_EXISTS' });
+  assert.deepEqual(await state(), before);
+  assert.deepEqual(await readFile(checkoutsFile(workspace)).catch(() => null), stateBefore, 'nothing was recorded');
+  assert.deepEqual(await shim.clones(), [], 'no clone ran');
+});
+
+// spec: repository-context / Recording fails, then adoption
+test('when the record cannot be written the clone stays, and the next open adopts it', posixOnly('a directory\'s mode does not stop writes on Windows'), async t => {
+  const { base, env, workspace, cli, register, checkout, locate, upstream } = await fixture(t);
+  const bare = await upstream('orchard');
+  await register('orchard', { title: 'the orchard', resource: bare, aliases: ['orchard'] });
+  await register('lemon', { title: 'lemon grove', resource: 'https://github.com/example/lemon' });
+  // .state holds a valid record, then stops being writable.
+  await locate('lemon', await checkout(join(base, 'code/lemon'), 'https://github.com/example/lemon'));
+  const before = await readFile(checkoutsFile(workspace), 'utf8');
+  await chmod(checkoutsFile(workspace), 0o444);
+  await chmod(join(workspace, '.state'), 0o555);
+  const failed = await cli(['repos', 'open', 'orchard']);
+  await chmod(join(workspace, '.state'), 0o755);
+  await chmod(checkoutsFile(workspace), 0o644);
+  assert.notEqual(failed.code, 0, 'open fails with the write error');
+  assert.ok(failed.error, JSON.stringify(failed));
+  const destination = await realpath(join(env.HOME, 'orchard'));
+  assert.ok(await exists(join(destination, 'AGENTS.md')), 'the clone was kept');
+  assert.equal(await readFile(checkoutsFile(workspace), 'utf8'), before, 'nothing was recorded');
+  const adopted = await cli(['repos', 'open', 'orchard']);
+  assert.equal(adopted.code, 0, JSON.stringify(adopted.error));
+  assert.equal(adopted.json.status, 'located');
+  assert.deepEqual(adopted.json.clone, { status: 'recorded' });
+  assert.equal(adopted.json.resolution.path, destination);
+  assert.ok(Object.values(await recorded(workspace)).includes(destination));
+});
+
+// spec: repository-context / Mounted repository is not cloned
+test('a mounted hub\'s repository is never cloned on open, however it is named, and git never runs a clone', async t => {
+  const { env, workspace, cli, hubSource, gitShim } = await fixture(t);
+  const source = await hubSource('shared', { 'repos/orders.md': { title: 'orders', resource: 'https://github.com/example/orders', aliases: ['orders'] } });
+  const added = await cli(['mounts', 'add', 'shared', source.url]);
+  assert.equal(added.code, 0, JSON.stringify(added.error));
+  const shim = await gitShim();
+  const before = [await listing(env.HOME), await readFile(checkoutsFile(workspace)).catch(() => null)];
+  for (const name of ['shared:/repos/orders', 'orders']) {
+    const opened = await cli(['repos', 'open', name], { extra: shim.extra });
+    assert.equal(opened.code, 0, JSON.stringify(opened.error));
+    assert.equal(opened.json.status, 'missing', name);
+    assert.deepEqual(opened.json.clone, { status: 'refused', code: 'CLONE_REFUSED', reason: 'mounted' });
+    assert.deepEqual(opened.json.next, ['repos locate shared:/repos/orders <path>', 'repos clone shared:/repos/orders [<path>]']);
+  }
+  assert.deepEqual(await shim.clones(), [], 'git was never asked to clone');
+  assert.deepEqual([await listing(env.HOME), await readFile(checkoutsFile(workspace)).catch(() => null)], before, 'nothing was created or recorded');
+});
+
+// spec: repository-context / Plaintext transport is not cloned
+test('an http:// or git:// upstream is refused for clone on open before git runs', async t => {
+  const { env, workspace, cli, register, gitShim } = await fixture(t);
+  await register('orchard', { title: 'the orchard', resource: 'http://127.0.0.1:1/team/orchard', aliases: ['orchard'] });
+  await register('plum', { title: 'plum', resource: 'git://127.0.0.1:1/team/plum' });
+  const shim = await gitShim();
+  for (const name of ['orchard', 'plum']) {
+    const opened = await cli(['repos', 'open', name], { extra: shim.extra });
+    assert.equal(opened.code, 0, JSON.stringify(opened.error));
+    assert.equal(opened.json.status, 'missing', name);
+    assert.deepEqual(opened.json.clone, { status: 'refused', code: 'CLONE_REFUSED', reason: 'transport' }, name);
+  }
+  assert.deepEqual(await shim.clones(), [], 'git was never asked to clone');
+  assert.deepEqual(await listing(env.HOME), []);
+  assert.deepEqual(await recorded(workspace), {});
+});
+
+// spec: repository-context / Unsafe destination name
+test('an upstream whose last segment is .. or starts with - is refused before anything is created', async t => {
+  const { base, env, workspace, cli, register, gitShim } = await fixture(t);
+  await register('dots', { title: 'dots', resource: `${slashes(base)}/remotes/..`, aliases: ['dots'] });
+  await register('dash', { title: 'dash', resource: join(base, 'remotes', '-orchard'), aliases: ['dash'] });
+  assert.equal((await cli(['validate'])).code, 0);
+  const shim = await gitShim();
+  for (const name of ['dots', 'dash']) {
+    const opened = await cli(['repos', 'open', name], { extra: shim.extra });
+    assert.equal(opened.code, 0, JSON.stringify(opened.error));
+    assert.equal(opened.json.status, 'missing', name);
+    assert.deepEqual(opened.json.clone, { status: 'refused', code: 'CLONE_REFUSED', reason: 'destination' }, name);
+  }
+  assert.deepEqual(await shim.clones(), [], 'git was never asked to clone');
+  assert.deepEqual(await listing(env.HOME), []);
+  assert.deepEqual(await listing(join(base, 'remotes')), []);
+  assert.deepEqual(await recorded(workspace), {});
+});
+
+// spec: repository-context / Unreachable upstream
+test('a clone that cannot reach its upstream leaves no directory and no record, and says only a category', async t => {
+  const { env, workspace, cli, register } = await fixture(t);
+  await register('orchard', { title: 'the orchard', resource: 'https://127.0.0.1:1/team/orchard', aliases: ['orchard'] });
+  await register('plum', { title: 'plum', resource: join(env.HOME, '..', 'nowhere', 'plum.git'), aliases: ['plum'] });
+  const state = await readFile(checkoutsFile(workspace)).catch(() => null);
+  for (const [name, reason] of [['orchard', 'network error'], ['plum', 'not found']]) {
+    const opened = await cli(['repos', 'open', name]);
+    assert.equal(opened.code, 0, JSON.stringify(opened.error));
+    assert.equal(opened.json.status, 'missing', name);
+    assert.deepEqual(opened.json.clone, { status: 'failed', code: 'CLONE_FAILED', reason }, name);
+    assert.deepEqual(opened.json.next.length, 2);
+    assert.ok(!JSON.stringify(opened.json).includes('fatal'), 'git\'s own output never reaches the result');
+    assert.deepEqual(await listing(env.HOME), [], `no directory at ${name}'s destination`);
+  }
+  assert.deepEqual(await readFile(checkoutsFile(workspace)).catch(() => null), state, 'nothing was recorded');
+});
+
+// spec: repository-context / Stale mapping
+test('a recorded directory that is no longer a checkout is refused for clone on open and never cloned over', async t => {
+  const { base, env, workspace, cli, register, checkout, locate, upstream, gitShim } = await fixture(t);
+  const bare = await upstream('orchard');
+  await register('orchard', { title: 'the orchard', resource: bare, aliases: ['orchard'] });
+  const path = await checkout(join(base, 'code/orchard'), bare, { 'AGENTS.md': 'a\n' });
+  await locate('orchard', path);
+  await rm(join(path, '.git'), { recursive: true, force: true });
+  await writeFile(join(path, 'mine.txt'), 'mine\n');
+  const state = await readFile(checkoutsFile(workspace));
+  const shim = await gitShim();
+  const opened = await cli(['repos', 'open', 'orchard'], { extra: shim.extra });
+  assert.equal(opened.code, 0, JSON.stringify(opened.error));
+  assert.equal(opened.json.status, 'missing');
+  assert.deepEqual(opened.json.clone, { status: 'refused', code: 'DESTINATION_EXISTS' });
+  assert.match(opened.json.reason, /no longer the top of a git checkout/);
+  assert.deepEqual(opened.json.next, NEXT);
+  assert.deepEqual(await shim.clones(), [], 'no clone ran');
+  assert.deepEqual(await listing(env.HOME), [], 'nothing was made at the default destination');
+  assert.deepEqual((await readdir(path)).sort(), ['AGENTS.md', 'mine.txt']);
+  assert.deepEqual(await readFile(checkoutsFile(workspace)), state, 'the record is left as it was');
+});
+
+// spec: repository-context / Mention clones and opens
+test('a subpath the fresh checkout lacks fails after the clone, and says it was cloned and recorded', async t => {
+  const { env, cli, register, upstream } = await fixture(t);
+  await register('orchard', { title: 'the orchard', resource: await upstream('orchard'), aliases: ['orchard'] });
+  const failed = await cli(['repos', 'open', 'orchard', 'nowhere']);
+  assert.equal(failed.error?.code, 'UNKNOWN_PATH', JSON.stringify(failed));
+  assert.deepEqual(failed.error.details.clone, { status: 'cloned' });
+  assert.match(failed.error.message, /cloned first, so opening it again finds it/);
+  assert.ok(await exists(join(env.HOME, 'orchard', 'AGENTS.md')));
+  const again = await cli(['repos', 'open', 'orchard', 'src']);
+  assert.equal(again.json?.status, 'located', JSON.stringify(again));
+  assert.ok(!('clone' in again.json));
+  // A subpath that is malformed is refused before anything is cloned.
+  const other = await cli(['repos', 'open', 'orchard', '../escape', '--no-clone']);
+  assert.equal(other.error?.code, 'INVALID_PATH');
 });

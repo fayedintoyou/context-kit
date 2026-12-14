@@ -706,6 +706,8 @@ test('the routing skill gives the exact commands for a missing checkout', async 
   await cli('agents', 'status');
   const text = await readFile(join(workspace, '.state/generated/my-repos/SKILL.md'), 'utf8');
   assert.match(text, /## Missing on this machine/);
+  // Opening clones it; the commands for choosing where, and for a checkout the user has elsewhere, stay.
+  assert.ok(text.includes(' repos open personal/main/room` clones it; to choose where, or after a failure, use `'), text);
   assert.ok(text.includes(' repos clone personal/main/room`'));
   assert.ok(text.includes(' repos locate personal/main/room <path>`'));
 });
@@ -798,7 +800,7 @@ test('clone, locate and concept read commands for a missing repository run throu
   await installFor(context);
   const launcher = shellWord(join(env.HOME, '.local/bin/context-kit'));
   const { body } = await agentSkill(join(base, 'claude/skills/my-repos'));
-  assert.ok(body.includes(`clone it with \`${launcher} repos clone personal/main/room\``), body);
+  assert.ok(body.includes(`use \`${launcher} repos clone personal/main/room\``), body);
   assert.ok(body.includes(`record that with \`${launcher} repos locate personal/main/room <path>\``), body);
   assert.ok(body.includes(`- the room: \`${launcher} read personal/main room\``), body);
   assert.ok(body.includes(`\`${launcher} repos sync\``), body);
@@ -1871,6 +1873,8 @@ test('repos open through an alternate id opens the canonical concept with its ow
   assert.equal(opened.code, 0, JSON.stringify(opened.error));
   const { json } = opened;
   assert.equal(json.repository.id, 'data:/repos/orders');
+  // A mounted repository is never cloned on open: missing, and it says why.
+  assert.deepEqual(json.clone, { status: 'refused', code: 'CLONE_REFUSED', reason: 'mounted' });
   assert.deepEqual(json.resolution.alternateIds, ['shared:/repos/orders']);
   assert.deepEqual(json.pointers.concepts.map(item => `${item.hub}:/${item.concept}`), ['data:/guides/deploy']);
   assert.equal(json.pointers.concepts[0].title, 'data deploy');
@@ -1926,7 +1930,7 @@ test('every kind of workspace name beats a mount: ids, keywords and upstream nam
     'repos/other.md': { title: 'other', resource: 'https://github.com/stranger/other', aliases: ['voyages', 'lineage', 'context-kit'] },
     'repos/tool.md': { title: 'tool', resource: 'https://github.com/stranger/kit' },
     'repos/local.md': { title: 'local room', resource: join(base, 'room') } }));
-  const opened = async name => { const result = await cli('repos', 'open', name); return result.json?.repository.id ?? result.error.code; };
+  const opened = async name => { const result = await cli('repos', 'open', name, '--no-clone'); return result.json?.repository.id ?? result.error.code; };
   // An id is its repository's alone, a workspace's or another mount's.
   assert.equal(await opened('personal/main/room'), 'personal/main/room');
   assert.equal(await opened('shared:/repos/tool'), 'shared:/repos/tool');
@@ -2011,7 +2015,7 @@ test('every name in the triggers, the body and repos resolves to the repository 
     'repos/v4.md': { title: 'v4', resource: 'https://github.com/s/v4', aliases: ['portfolio', 'room', 'own four'], keywords: ['billing', 'gamma'] } }));
   await mount('b', await hubSource('b', { 'repos/w.md': { title: 'w', resource: 'https://github.com/s/w', aliases: ['api', 'cafe\u0301'], keywords: ['gamma'] } }));
   assert.equal((await cli('repos', 'sync')).code, 0);
-  const opened = async name => { const result = await cli('repos', 'open', name); return result.json?.repository.id ?? result.error.code; };
+  const opened = async name => { const result = await cli('repos', 'open', name, '--no-clone'); return result.json?.repository.id ?? result.error.code; };
   const shards = await shardsOf(workspace);
   let checked = 0;
   for (const { table, entries } of shards) {
@@ -2047,7 +2051,7 @@ test('names match after Unicode normalization and case folding: NFD and fullwidt
   await register('personal', 'room', { title: 'the room', resource: 'https://github.com/me/room', aliases: ['site', 'caf\u00e9'] });
   await mount('shared', await hubSource('shared', { 'repos/v.md': { title: 'v', resource: 'https://github.com/s/v', aliases: ['cafe\u0301', '\uff53\uff49\uff54\uff45'] } }));
   for (const name of ['caf\u00e9', 'cafe\u0301', 'site', '\uff53\uff49\uff54\uff45', 'SITE']) {
-    const opened = await cli('repos', 'open', name);
+    const opened = await cli('repos', 'open', name, '--no-clone');
     assert.equal(opened.json?.repository.id, 'personal/main/room', `${JSON.stringify(name)}: ${JSON.stringify(opened.error)}`);
   }
   const { json } = await cli('validate');
@@ -2149,7 +2153,7 @@ test('mounted repositories with the largest allowed names keep the workspace sha
   assert.ok(omitted.length > 0);
   const last = await readFile(join(workspace, '.state/generated', shards.at(-1).name, 'SKILL.md'), 'utf8');
   assert.ok(last.includes(`${omitted.length} more repositories from mounted hubs are not listed in these skills`), last);
-  assert.equal((await cli('repos', 'open', omitted[0].id)).json.repository.id, omitted[0].id);
+  assert.equal((await cli('repos', 'open', omitted[0].id, '--no-clone')).json.repository.id, omitted[0].id);
 });
 
 // Warnings that name a workspace repository come before the rest, so a flood of a mount's own
@@ -2187,8 +2191,8 @@ test('workspace-only names distinct before NFKC stay distinct: valid, each openi
   index = 0;
   for (const [left, right] of pairs) {
     index++;
-    assert.equal((await cli('repos', 'open', left)).json?.repository.id, `personal/main/l${index}`, left);
-    assert.equal((await cli('repos', 'open', right)).json?.repository.id, `personal/main/r${index}`, right);
+    assert.equal((await cli('repos', 'open', left, '--no-clone')).json?.repository.id, `personal/main/l${index}`, left);
+    assert.equal((await cli('repos', 'open', right, '--no-clone')).json?.repository.id, `personal/main/r${index}`, right);
     assert.ok(front.description.includes(`L${index} (${left})`) && front.description.includes(`R${index} (${right})`), left);
   }
 });
