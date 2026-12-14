@@ -166,7 +166,7 @@ network-free:
 
 ## 6. Before archive
 
-- [ ] 6.1 `openspec validate mention-anywhere --strict` and `node bin/hub.mjs specs archive --rehearse` are clean.
-- [ ] 6.2 `reconcile-change` against the merged slices.
+- [x] 6.1 `openspec validate mention-anywhere --strict` and `node bin/hub.mjs specs archive --rehearse` are clean.
+- [x] 6.2 `reconcile-change` against the merged slices.
 - [ ] 6.3 An independent output review of each slice: security for hardened-clone, clone-on-open, clone-on-open-mcp and gemini-redirects, graded against the trust model in design.md.
 - [ ] 6.4 Live check (owner, after gemini-redirects deploys): connect the Gemini app to a deployed edge, record the `wrangler tail` registration and the redirect URIs actually sent, and confirm the one-segment rule holds; widen it there (never to a wildcard) if Gemini sends more.
