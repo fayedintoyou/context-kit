@@ -73,10 +73,12 @@ untracked `.state/checkouts.json`:
   registered repository's checkout: that one is recorded, not entered.
 - `repos setup` sets up a new machine, below.
 - `repos which [<path>]` says which repository a path belongs to, below.
-- `repos open <repo> [<subpath>] [--role <role>] [--check-mcp]` opens a repository to start work on it, below.
+- `repos open <repo> [<subpath>] [--role <role>] [--check-mcp] [--no-clone]` opens a repository to start work on it, and clones a missing workspace repository first, below.
 - `repos pack <repo> <pack> [--role <role>] [--budget <bytes>] [--seed] [--check-mcp]` builds a context pack, below.
 
-Recording and cloning are CLI-only; agents run them when you ask.
+Recording and cloning are CLI-only; agents run them when you ask. The exception is
+`repos open`, which clones a missing workspace repository for you (see *Opening a
+repository*); `--no-clone` turns that off.
 
 ### How a clone runs
 
@@ -100,6 +102,45 @@ answer `clone` for) run git one hardened way, whatever your git config says:
   settings still apply, and a prompt still asks you for a password or passphrase.
 - The clone's directory is created by the call and removed if the clone fails, so a
   failed clone leaves nothing and records nothing.
+
+### Clone on open
+
+With no `--no-clone`, `repos open` clones a missing repository of the workspace's
+own hubs instead of stopping at `missing`: when nothing is recorded for it, or the
+recorded directory is gone, it clones the upstream to the default place (`~/<name>`,
+as `repos clone` does), records it, refreshes the generated skills and returns the
+located result in the same call, with `clone: { status: "cloned" }`. It uses the
+hardened clone above and never waits for a prompt: no terminal prompt, no
+credential manager dialog, no stdin, and `ssh -o BatchMode=yes` unless you set
+your own ssh command (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), whose
+prompting is then yours. Over MCP `open_repo` does not clone yet; run the CLI.
+
+- If `~/<name>` already holds a checkout of that repository (the top of a
+  checkout with a remote that is the upstream and a commit at `HEAD`, read without
+  its own configuration), it is recorded instead of cloned: `clone: { status:
+  "recorded" }`.
+- Otherwise, when the open stays `missing`, the same `missing` result gains
+  `clone: { status, code, reason }` and every other field is as before:
+  - `refused`, `CLONE_REFUSED`, no git run at all: reason `mounted` (a mounted hub's
+    repository is never cloned on open; run `repos clone <id>` yourself), `transport`
+    (an upstream other than `https`, `ssh`, `git+ssh` or scp-like, unless a workspace
+    hub registers it by local path or `file:`; `http://` and `git://` are
+    plaintext, and `repos clone` still clones them) or `destination` (a name that
+    isn't one safe directory name).
+  - `refused`, `DESTINATION_EXISTS`: `~/<name>` exists and isn't a checkout of this
+    upstream, or the recorded directory is still there but no longer a checkout's
+    top. It is left as it is.
+  - `failed`, `CLONE_FAILED`, reason `network error`, `authentication failed`,
+    `not found` or `git failed`, never git's own output. The directory the open made is
+    removed and nothing is recorded.
+- A clone that is killed midway can leave a partial `~/<name>`. The next open
+  refuses it as `DESTINATION_EXISTS`; remove it by hand.
+- If recording fails (`.state` isn't writable, say), the clone stays and the open
+  fails with the write error; once that is fixed, the next open records it.
+- The clone has a 10 minute timeout. For a large repository, run `repos clone` in a
+  terminal.
+- Two opens at once: one clones and the other sees an incomplete directory and
+  returns `DESTINATION_EXISTS`. Open again when the first finishes.
 
 ### Which repository is this
 
@@ -130,13 +171,14 @@ only over stdio (see `remote`).
 
 `repos open <repo> [<subpath>]` is the one call to start work on a repository. It
 resolves `<repo>` (an id, title, alias or the upstream's name) to the checkout this
-machine recorded, ignoring the current directory, and returns, read-only:
+machine recorded, ignoring the current directory, and returns:
 
 - `status`: `located`, or `missing` when no checkout is recorded or the recorded
   directory is gone or no longer a checkout's top. `missing` gives a `reason` and
   `next`, the exact `repos locate` and `repos clone` commands, its declared
-  context below, and no instruction files or tree. It never clones, records or
-  searches.
+  context below, and no instruction files or tree. It never searches the file
+  system. With `--no-clone` (and over MCP, for now) it also never writes: no
+  clone, no record, and no `clone` field.
 - `repository` (`id`, `title`, `aliases`, `hub`, `concept`): the concept to read.
 - What the concept's `context` declares (below), all empty without one:
   - `verify`: the commands to run to check work there, in order, as declared

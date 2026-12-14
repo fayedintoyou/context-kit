@@ -80,6 +80,8 @@ keep tests portable:
     deleted file that is still open.
   - `repos`: *a main checkout whose path holds a newline is recorded through its
     worktree*: a Windows file name cannot hold a newline.
+  - `repo-context`: *when the record cannot be written the clone stays, and the next
+    open adopts it*: a directory's mode does not stop writes on Windows.
 
   Parts of three tests are skipped the same way: the unwritable half of *an
   unwritable or symlinked shared directory keeps every legacy Codex copy* (its
