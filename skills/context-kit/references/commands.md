@@ -32,7 +32,7 @@ repos` works anywhere (see `repositories`).
 | `repos clone <repo> [<path>]` | | Clones and records a repository (CLI only) |
 | `repos scan <directory>` | | Records matching checkouts down to `--depth` levels (default 1, at most 6; CLI only) |
 | `repos setup` | | Sets up a new machine: scans (`--scan`, `--depth`), clones only what `--clone` names or a prompt approves (`--ask`), refreshes the skill (CLI only) |
-| `repos sync` | | Rebuilds the `my-repos` skill from Repository concepts (CLI only) |
+| `repos sync` | | Rebuilds the `my-repos` and `my-hubs` skills from Repository concepts and hub names (CLI only) |
 | `mounts` | `list_mounts` | Mounted hubs from other repositories: pin, status and trust counts (see `mounts`) |
 | `mounts add <name> <source>` | | Pins and fetches a hub from another repository (`--ref`, `--path`; CLI only) |
 | `mounts fetch [<name>]` | | Fetches mounts at their pinned commits (CLI only) |

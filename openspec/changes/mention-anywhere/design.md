@@ -356,7 +356,9 @@ The smallest change that routes topic mentions:
   (at most 20 strings, each at most 60), validated like Repository names. They may hold no
   control or format character, newline or backtick, which is the rule that keeps
   mounted names from adding lines or frontmatter keys to the routing skill. Without a
-  `title`, the hub's id's last segment is used, with hyphens as spaces.
+  `title`, the whole id is used as words (slashes and hyphens as spaces), never its last
+  segment alone: `personal/main` would otherwise fire on the git branch. A new workspace's
+  hub declares its own `title` and `keywords`.
 - **Call sites that must learn `my-hubs`**, besides `generatedSkills`:
   - `lib/install.mjs:1596`, the check whether another workspace owns an installed skill,
     which filters by `isRoutingName`

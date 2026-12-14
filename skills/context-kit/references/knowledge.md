@@ -44,7 +44,7 @@ selection `context` returns), `skills`, `links` to other hubs, and optional
 An agent starts reading a hub when you mention its topic, because the generated
 `my-hubs` skill lists each of the workspace's own hubs by title and keywords in its
 description. `title` (at most 80 characters) is the hub's name there, and defaults to the
-last segment of its `id` with hyphens as spaces. `keywords` (at most 20, each at most 60
+whole `id` as words (`personal/main` is `personal main`). `keywords` (at most 20, each at most 60
 characters) are other words you use for the topic, added after every hub's title as they
 fit the 1024-character description; the ones that don't fit are reported by hub id when
 the skill is rebuilt (`repos sync`, `agents install`).

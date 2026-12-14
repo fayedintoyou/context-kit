@@ -46,7 +46,7 @@
 | `READ_ONLY_MOUNT` | Mounts are read-only; change the hub in its own repository, then move the pin |
 | `NOT_A_HUB` | The mounted `--path` has no `hub.json`, or its curated documents are not OKF concepts |
 | `FETCH_FAILED` | A mount's source, ref or pinned commit could not be fetched; for "authentication failed", set up a git credential helper or SSH key (see `mounts`) |
-| `WORKSPACE_CONFLICT` | `agents install`: the launcher or `my-repos` belongs to another workspace on this machine; install from that one, or `--force` to take them over |
+| `WORKSPACE_CONFLICT` | `agents install`: the launcher, `my-repos` or `my-hubs` belongs to another workspace on this machine; install from that one, or `--force` to take them over |
 | `WORKSPACE_MOVED` | The `context-kit` launcher's workspace is gone; run `npm run agents -- install` in its new location |
 | `LAUNCHER_BROKEN` | The Node or core the launcher runs is gone; run `npm install` and `agents install` in the workspace |
 

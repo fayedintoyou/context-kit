@@ -344,6 +344,7 @@ test('validate refuses a hub title or keywords that are blank, too long, too man
   await refused({ title: 'Garden `notes`' }, 'title');
   await refused({ title: 'Garden‮notes' }, 'title');
   await refused({ title: 'Garden\u0000notes' }, 'title');
+  await refused({ title: 'Garden\ud800notes' }, 'title');
   await refused({ title: 7 }, 'title');
   await refused({ keywords: 'compost' }, 'keywords');
   await refused({ keywords: Array.from({ length: 21 }, (_, i) => `topic ${i}`) }, 'keywords');
@@ -353,7 +354,18 @@ test('validate refuses a hub title or keywords that are blank, too long, too man
   await refused({ keywords: ['seed\nswaps'] }, 'keywords');
   await refused({ keywords: ['seed `swaps`'] }, 'keywords');
   await refused({ keywords: ['seed​swaps'] }, 'keywords');
+  await refused({ keywords: ['seed\udc00swaps'] }, 'keywords');
   await refused({ keywords: [3] }, 'keywords');
   // The same refusal when a reader loads the hub, not only validate.
   assert.equal((await cli(['--root', workspace, 'context', 'personal/main'])).error.code, 'INVALID_MANIFEST');
+});
+
+// spec: knowledge-format / Hub with a title and keywords
+test('a new workspace\'s hub declares its own title and keywords, so my-hubs never names it by "main"', async t => {
+  const { workspace, cli } = await fixture(t);
+  const [starter] = (await cli(['--root', workspace, 'list'])).json.hubs;
+  assert.equal(starter.id, 'personal/main');
+  assert.equal(starter.title, 'Personal context');
+  assert.ok(starter.keywords.length >= 1);
+  assert.equal((await cli(['--root', workspace, 'validate'])).code, 0);
 });

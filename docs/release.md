@@ -52,8 +52,9 @@ version.
 
 ## Release notes
 
-Write the notes for the GitHub release when the release is cut. A release that ships
-these changes says so, in these words or close to them:
+**Pending notes for the next release.** Each change that needs a line in the GitHub release
+notes adds it here. When a release is cut, copy these into its notes and clear this list.
+
 
 - **Hardened clones.** `repos clone` and `repos setup --clone` now run one hardened git
   clone: an explicit protocol allowlist (never `ext` or `fd`), hooks off, no submodule
@@ -63,8 +64,11 @@ these changes says so, in these words or close to them:
 - **`my-hubs` skill.** A workspace with a hub generates a `my-hubs` skill beside
   `my-repos`, which names the workspace's own hubs by title and keywords so an agent reads
   a hub when you mention its topic. `agents install` and `repos sync` install and refresh
-  it, and `agents uninstall` removes it. A second workspace on the machine conflicts with
-  it as it does with `my-repos`.
+  it, and `agents uninstall` removes it. **Every workspace has a hub, so every workspace
+  generates `my-hubs`: any second workspace on a machine now gets `WORKSPACE_CONFLICT` from
+  `agents install` (it did only with registered repositories before), until `--force` takes
+  the launcher and generated skills over.** A hub without a `title` is named by its whole id
+  as words, and a new workspace's hub has a `title` and `keywords`.
 - **Hub `title` and `keywords`.** `hub.json` accepts the optional `title` and `keywords`.
   Cores older than this release reject a `hub.json` that uses them, so a teammate on an
   older core can't validate or read that workspace or fetch it as a mount. Upgrade the

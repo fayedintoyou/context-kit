@@ -136,8 +136,9 @@ Optional:
   with `openspec store register`) whose specs apply to this hub.
 - `title`: a name for the hub, at most 80 characters. It is how the generated
   `my-hubs` skill names the hub, so an agent reads the hub when you mention that
-  topic. Without one, the last segment of the hub's `id` is used, with hyphens as
-  spaces. `list_hubs` reports it when declared.
+  topic. Without one, the whole `id` is used as words (`personal/main` becomes
+  `personal main`), since a last segment such as `main` would fire on the git branch. A new
+  workspace's hub declares its own. `list_hubs` reports it when declared.
 - `keywords`: at most 20 distinct names of at most 60 characters each, which `my-hubs`
   adds after every hub's title as they fit its 1024-character description. `list_hubs`
   reports them when declared.

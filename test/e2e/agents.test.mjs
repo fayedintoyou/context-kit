@@ -2784,6 +2784,12 @@ test('install copies my-hubs into both agents even with --link, repos sync names
   }
   assert.deepEqual((await agents('status')).json.items.filter(item => item.name === 'my-hubs').map(item => [item.agent, item.mode, item.state]),
     [['claude', 'copy', 'installed'], ['codex', 'copy', 'installed']]);
+  // A fresh workspace's hub names itself, so no description fires on the word `main` (the git branch).
+  for (const agent of ['claude', 'codex']) {
+    const { description } = await frontmatter(topicSkillOf(base, agent));
+    assert.match(description, /: Personal context \(preferences, current projects\)\./, agent);
+    assert.doesNotMatch(description, /\bmain\b/, agent);
+  }
 
   // A hub that gains keywords makes both installed copies stale until the sync.
   await setNames(workspace, { title: 'Recipes', keywords: ['sourdough'] });
@@ -2823,8 +2829,8 @@ test('my-hubs names each workspace hub by title and keywords, tells agents how t
     assert.ok(Object.keys(front).every(key => STANDARD_KEYS.includes(key)), agent);
     assert.equal(front.name, 'my-hubs');
     assert.ok(points(front.description) <= 1024, agent);
-    // Hub id order: fruit (no title: the id's last segment) before garden.
-    assert.match(front.description, /: fruit; Garden notes \(compost, seed swaps\)\./, agent);
+    // Hub id order: team/fruit (no title: its whole id as words, not `fruit` alone) before garden.
+    assert.match(front.description, /: team fruit; Garden notes \(compost, seed swaps\)\./, agent);
     const text = await readFile(join(path, 'SKILL.md'), 'utf8');
     const body = bodyOf(text);
     for (const hub of ['team/garden', 'team/fruit']) {
