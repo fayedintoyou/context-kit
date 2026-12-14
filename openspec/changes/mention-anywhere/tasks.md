@@ -77,15 +77,16 @@ network-free:
 
 ## 2b. clone-on-open-mcp (depends on clone-on-open)
 
-- [ ] 2b.1 In `lib/operations.mjs`:
+- [x] 2b.1 In `lib/operations.mjs`:
   - Add `clone: z.boolean().default(true)` to the `open_repo` schema.
-  - Have `execute()` pass `allowWrite` from the selection to `run`.
+  - Have `execute()` pass `allowWrite` from the selection to `run`. (`execute` already hands `run` the whole selection, so `run` reads `s.allowWrite`.)
+  - Replace the `selection.noClone` plumbing: `repos open --no-clone` in `bin/hub.mjs` passes `clone: false`, the same argument MCP takes.
   - Rewrite the `open_repo` description: it clones a missing workspace repository when writes are allowed, never a mounted one, and is no longer described as read-only.
-  - `localOnly` stays.
-- [ ] 2b.2 In `openRepository`, with clone on but writes not allowed, return `missing` plus `clone: { status: 'skipped', code: 'WRITE_DISABLED' }`, writing nothing.
-- [ ] 2b.3 Update existing tests that compare CLI and MCP opens of a missing repository to pass `clone: false` to `open_repo` (*Not checked out here*, and any others the grep in 2.6 found).
-- [ ] 2b.4 Tests, over a stdio MCP SDK client: *Write-enabled server clones*, *Read-only server does not clone* and *Clone off over MCP*. Keep *Not offered over HTTP* passing.
-- [ ] 2b.5 Docs: `repositories.md` says MCP clones only with `--allow-write`.
+  - `localOnly` stays. Add `writesWhenAllowed`, so `lib/mcp/server.mjs` reports `readOnlyHint: false` for `open_repo` on a server started with `--allow-write` (it may write there) and true on a read-only one.
+- [x] 2b.2 In `openRepository`, with clone on but writes not allowed, return `missing` plus `clone: { status: 'skipped', code: 'WRITE_DISABLED' }`, writing nothing.
+- [x] 2b.3 Update existing tests that compare CLI and MCP opens of a missing repository to pass `clone: false` to `open_repo` (*Not checked out here*, and any others the grep in 2.6 found).
+- [x] 2b.4 Tests, over a stdio MCP SDK client: *Write-enabled server clones*, *Read-only server does not clone* and *Clone off over MCP*. Keep *Not offered over HTTP* passing.
+- [x] 2b.5 Docs: `repositories.md` says MCP clones only with `--allow-write`, and so do `commands.md` and the generated routing skill (`lib/repos.mjs`), which no longer says `open_repo` doesn't clone.
 
 ## 3. inbox-default
 

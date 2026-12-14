@@ -710,6 +710,9 @@ test('the routing skill gives the exact commands for a missing checkout', async 
   assert.ok(text.includes(' repos open personal/main/room` clones it; to choose where, or after a failure, use `'), text);
   assert.ok(text.includes(' repos clone personal/main/room`'));
   assert.ok(text.includes(' repos locate personal/main/room <path>`'));
+  // Mention and go works over MCP too, on a server that may write; a read-only one says why it didn't.
+  assert.match(text, /`open_repo` tool clones the same way when the MCP server was started with\n`--allow-write`; on a read-only server its `clone\.code` is `WRITE_DISABLED`/);
+  assert.doesNotMatch(text, /does not clone yet/);
 });
 
 // spec: repository-registry / Workflow guidance before changes

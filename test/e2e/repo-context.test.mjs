@@ -60,9 +60,10 @@ async function fixture(t) {
     return realpath(path);
   };
   const locate = async (name, path) => assert.equal((await cli(['repos', 'locate', name, path])).code, 0);
-  const stdio = async (extra = {}) => {
+  // A stdio server on the workspace; `serverArgs` such as ['--allow-write'] are its own options.
+  const stdio = async (extra = {}, serverArgs = []) => {
     const client = new Client({ name: 'repo-context-test', version: '0.0.0' });
-    await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace], env: { ...env, ...extra }, cwd: base, stderr: 'pipe' }));
+    await client.connect(new StdioClientTransport({ command: kitMcp.file, args: [...kitMcp.args, '--root', workspace, ...serverArgs], env: environment(env, extra), cwd: base, stderr: 'pipe' }));
     closers.push(() => client.close());
     return client;
   };
@@ -219,8 +220,8 @@ test('an unrecorded repository opens as missing with the exact next commands, re
   assert.deepEqual(json.repository, { id: 'team/fruit/orchard', title: 'the orchard', aliases: ['orchard'], hub: 'team/fruit', concept: 'orchard' });
   assert.deepEqual(json.next, ['repos locate team/fruit/orchard <path>', 'repos clone team/fruit/orchard [<path>]']);
   assert.deepEqual([json.instructions, json.tree, json.resolution.path], [[], null, null]);
-  // MCP does not clone, so its result is the CLI's with --no-clone.
-  assert.deepEqual((await tool(await stdio(), { repository: 'orchard' })).json, json);
+  // MCP with clone off is the CLI with --no-clone (Clone off over MCP proves it with a write-enabled server).
+  assert.deepEqual((await tool(await stdio(), { repository: 'orchard', clone: false })).json, json);
   assert.deepEqual(await readFile(state), before);
   assert.deepEqual(await listing(), entries, 'nothing was cloned');
 });
@@ -1968,4 +1969,143 @@ test('a subpath the fresh checkout lacks fails after the clone, and says it was 
   // A subpath that is malformed is refused before anything is cloned.
   const other = await cli(['repos', 'open', 'orchard', '../escape', '--no-clone']);
   assert.equal(other.error?.code, 'INVALID_PATH');
+});
+
+// ---- Clone on open over MCP (slice `clone-on-open-mcp`) ----------------------------------------
+
+// A workspace repository whose upstream is a local bare repository, and the git shim that logs what
+// the kit asked of git.
+const orchardOverMcp = async fixtureResult => {
+  const bare = await fixtureResult.upstream('orchard');
+  await fixtureResult.register('orchard', { title: 'the orchard', resource: bare, aliases: ['orchard'] });
+  return { bare, shim: await fixtureResult.gitShim() };
+};
+const openRepoTool = client => client.listTools().then(({ tools }) => tools.find(item => item.name === 'open_repo'));
+// Every path under a directory, sorted: what a call left behind.
+const treeOf = async path => (await readdir(path, { recursive: true }).catch(() => [])).map(slashes).sort();
+
+// spec: repository-context / Write-enabled server clones
+test('a stdio server started with --allow-write clones on open_repo, records it and refreshes my-repos; a later open adopts and never clones twice', async t => {
+  const f = await fixture(t);
+  const { base, env, workspace, userConfig, stdio } = f;
+  const { shim } = await orchardOverMcp(f);
+  // A global core.hooksPath hook that plain git would run: the MCP clone is the same hardened clone.
+  const marker = join(base, 'hook.ran');
+  await writeHook(join(base, 'hooks/post-checkout'), marker);
+  const config = await userConfig(`[core]\n\thooksPath = ${slashes(join(base, 'hooks'))}\n`);
+  const client = await stdio({ ...config, ...shim.extra }, ['--allow-write']);
+  // On a server that may write the tool says it writes, and takes `clone`, true unless said otherwise.
+  const listed = await openRepoTool(client);
+  assert.equal(listed.annotations.readOnlyHint, false);
+  assert.deepEqual([listed.inputSchema.properties.clone.type, listed.inputSchema.properties.clone.default], ['boolean', true]);
+  assert.match(listed.description, /--allow-write/);
+  assert.match(listed.description, /\.state\/checkouts\.json/);
+  assert.match(listed.description, /my-repos and my-hubs skills/);
+  assert.deepEqual(await listing(env.HOME), [], 'nothing is cloned before the call');
+  const opened = await tool(client, { repository: 'orchard' });
+  assert.equal(opened.error, undefined, JSON.stringify(opened.error));
+  const destination = await realpath(join(env.HOME, 'orchard'));
+  assert.equal(opened.json.status, 'located');
+  assert.deepEqual(opened.json.clone, { status: 'cloned' });
+  assert.equal(opened.json.resolution.path, destination);
+  assert.deepEqual(opened.json.instructions.map(item => item.path), ['AGENTS.md']);
+  assert.deepEqual(opened.json.tree.entries, ['AGENTS.md', 'src/', 'src/app.js']);
+  assert.ok(compact(opened.json) <= 8192);
+  assert.deepEqual(Object.values(await recorded(workspace)), [destination], 'the checkout is recorded');
+  assert.ok(!await exists(marker), 'no hook ran');
+  if (!WINDOWS) assert.equal((await shim.clones()).length, 1, 'the shim saw the one clone');
+  // The generated my-repos skill was refreshed with the new path.
+  assert.ok(Object.values(parseYaml((await readFile(join(workspace, '.state/generated/my-repos/SKILL.md'), 'utf8')).split('---\n')[1]).metadata).some(line => line.includes(`at ${destination}`)));
+  // A second call is an ordinary open of the recorded checkout.
+  const again = await tool(client, { repository: 'orchard' });
+  assert.equal(again.json.status, 'located');
+  assert.ok(!('clone' in again.json));
+  // execute() runs a read a second time when a mount's pin moved: the same open, with the checkout
+  // the first run made and its record gone, adopts it and never clones again.
+  await rm(checkoutsFile(workspace));
+  const adopted = await tool(client, { repository: 'orchard' });
+  assert.deepEqual(adopted.json?.clone, { status: 'recorded' }, JSON.stringify(adopted));
+  assert.equal(adopted.json.resolution.path, destination);
+  assert.deepEqual(Object.values(await recorded(workspace)), [destination]);
+  if (!WINDOWS) assert.equal((await shim.clones()).length, 1, 'and cloned nothing more');
+});
+
+// spec: repository-context / Read-only server does not clone
+test('a stdio server without --allow-write answers missing with WRITE_DISABLED, runs no git and writes nothing', async t => {
+  const f = await fixture(t);
+  const { env, workspace, stdio } = f;
+  const { shim } = await orchardOverMcp(f);
+  const client = await stdio(shim.extra);
+  // Offered, and read-only as before.
+  assert.equal((await openRepoTool(client)).annotations.readOnlyHint, true);
+  const state = await readFile(checkoutsFile(workspace)).catch(() => null);
+  const workspaceBefore = await treeOf(workspace);
+  for (const args of [{ repository: 'orchard' }, { repository: 'orchard', clone: true }]) {
+    const result = await tool(client, args);
+    assert.equal(result.error, undefined, JSON.stringify(result.error));
+    missingWith(result.json, { status: 'skipped', code: 'WRITE_DISABLED' });
+    assert.equal(result.json.reason, 'no checkout is recorded on this machine');
+    assert.deepEqual(await listing(env.HOME), [], 'nothing was created at the default destination');
+    assert.deepEqual(await readFile(checkoutsFile(workspace)).catch(() => null), state, 'nothing was recorded');
+    assert.deepEqual(await treeOf(workspace), workspaceBefore, 'the workspace is unchanged');
+    assert.deepEqual(await shim.commands(), [], 'git never ran');
+  }
+  // The CLI, which may write, clones the same repository (the next command the result names).
+  const cloned = await f.cli(['repos', 'open', 'orchard'], { extra: shim.extra });
+  assert.deepEqual(cloned.json?.clone, { status: 'cloned' }, JSON.stringify(cloned));
+});
+
+// spec: repository-context / Clone off over MCP
+test('open_repo with clone false is the CLI with --no-clone, whether or not the server may write, and the argument is strict', async t => {
+  const f = await fixture(t);
+  const { env, workspace, cli, stdio } = f;
+  const { shim } = await orchardOverMcp(f);
+  const writing = await stdio(shim.extra, ['--allow-write']);
+  const readOnly = await stdio(shim.extra);
+  const state = await readFile(checkoutsFile(workspace)).catch(() => null);
+  const workspaceBefore = await treeOf(workspace);
+  const viaCli = await cli(['repos', 'open', 'orchard', '--no-clone'], { extra: shim.extra });
+  assert.equal(viaCli.code, 0, JSON.stringify(viaCli.error));
+  assert.equal(viaCli.json.status, 'missing');
+  assert.ok(!('clone' in viaCli.json));
+  assert.deepEqual(viaCli.json.next, NEXT);
+  for (const client of [writing, readOnly]) assert.deepEqual((await tool(client, { repository: 'orchard', clone: false })).json, viaCli.json);
+  assert.deepEqual(await listing(env.HOME), [], 'nothing was created');
+  assert.deepEqual(await readFile(checkoutsFile(workspace)).catch(() => null), state, 'nothing was recorded');
+  assert.deepEqual(await treeOf(workspace), workspaceBefore);
+  assert.deepEqual(await shim.commands(), [], 'git never ran');
+  // One strict argument, shared with the CLI: no other spelling is accepted.
+  for (const args of [{ clone: 'false' }, { clone: 0 }, { noClone: true }, { 'no-clone': true }]) {
+    assert.equal((await tool(writing, { repository: 'orchard', ...args })).error?.code, 'INVALID_INPUT', JSON.stringify(args));
+  }
+});
+
+// spec: repository-context / Not offered over HTTP
+test('open_repo is not offered over HTTP even when the server may write, and a call clones nothing', async t => {
+  const f = await fixture(t);
+  const { base, env, workspace, closers } = f;
+  const { shim } = await orchardOverMcp(f);
+  const token = 'repo-context-test-token-0123456789abcdef0123';
+  const child = spawn(kitMcp.file, [...kitMcp.args, '--root', workspace, '--http', '0', '--allow-write'],
+    { env: environment(env, shim.extra, { CONTEXT_KIT_MCP_TOKEN: token }), cwd: base, stdio: ['ignore', 'pipe', 'pipe'] });
+  closers.push(() => child.kill());
+  let stderr = '';
+  const { url } = JSON.parse(await new Promise((resolve, reject) => {
+    child.stderr.on('data', chunk => { stderr += chunk; if (stderr.includes('\n')) resolve(stderr.split('\n')[0]); });
+    child.once('exit', () => reject(new Error(`server exited: ${stderr}`)));
+  }));
+  const http = new Client({ name: 'repo-context-test', version: '0.0.0' });
+  await http.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  closers.push(() => http.close());
+  const names = (await http.listTools()).tools.map(item => item.name);
+  assert.ok(names.includes('list_repos') && names.includes('add_repo'), 'the server may write');
+  assert.ok(!names.includes('open_repo'));
+  for (const args of [{ repository: 'orchard' }, { repository: 'orchard', clone: true }]) {
+    const called = await http.callTool({ name: 'open_repo', arguments: args });
+    assert.equal(called.isError, true);
+    assert.equal(JSON.parse(called.content[0].text).error.code, 'UNKNOWN_OPERATION');
+  }
+  assert.deepEqual(await listing(env.HOME), [], 'nothing was cloned');
+  assert.deepEqual(await shim.commands(), [], 'git never ran');
+  assert.equal(await readFile(checkoutsFile(workspace)).catch(() => null), null, 'nothing was recorded');
 });

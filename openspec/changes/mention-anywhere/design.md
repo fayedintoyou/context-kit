@@ -76,6 +76,10 @@ permission is the person's existing, deliberate opt-in for MCP writes. So:
 `execute()` passes `selection.allowWrite` to the run function. This is its own slice (`clone-on-open-mcp`), after the CLI slice, so each one stays small. No new operation flag is
 needed: the gate is per call, inside `open_repo`.
 
+The tool's `readOnlyHint` annotation follows what it can do: false on a server started with
+`--allow-write`, true on a read-only one, where it never writes. The table entry stays a read
+(`writesWhenAllowed`), so a read-only server still lists it.
+
 ### 3. Mounted repositories are never auto-cloned
 
 A mounted hub can register any https or ssh upstream under names that reach the routing

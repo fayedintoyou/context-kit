@@ -113,7 +113,7 @@ located result in the same call, with `clone: { status: "cloned" }`. It uses the
 hardened clone above and never waits for a prompt: no terminal prompt, no
 credential manager dialog, no stdin, and `ssh -o BatchMode=yes` unless you set
 your own ssh command (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), whose
-prompting is then yours. Over MCP `open_repo` does not clone yet; run the CLI.
+prompting is then yours.
 
 - If `~/<name>` already holds a checkout of that repository (the top of a
   checkout with a remote that is the upstream and a commit at `HEAD`, read without
@@ -141,6 +141,20 @@ prompting is then yours. Over MCP `open_repo` does not clone yet; run the CLI.
   terminal.
 - Two opens at once: one clones and the other sees an incomplete directory and
   returns `DESTINATION_EXISTS`. Open again when the first finishes.
+
+**Over MCP.** The stdio tool `open_repo` takes `clone` (default true) and clones
+the same way, but only when the server was started with `--allow-write`, because
+a clone writes: a directory under the home directory, `.state/checkouts.json`
+and a refresh of the generated `my-repos` and `my-hubs` skills in the agents'
+skill folders. On a read-only server a repository that would be cloned comes
+back `missing` with `clone: { status: "skipped", code: "WRITE_DISABLED" }` and
+the usual `next`, and nothing is written; run `repos open` in a terminal, or
+start the server with `--allow-write`. `clone: false` is `--no-clone`: today's
+`missing` result, no `clone` field, nothing written. On a server with
+`--allow-write` the tool's `readOnlyHint` is false, since it may write. The
+tool stays local-only: it is never offered over HTTP, where a call is an unknown
+operation. An MCP client may give up on a long clone before the 10 minute
+timeout; for a large repository use the CLI.
 
 ### Which repository is this
 
@@ -177,7 +191,7 @@ machine recorded, ignoring the current directory, and returns:
   directory is gone or no longer a checkout's top. `missing` gives a `reason` and
   `next`, the exact `repos locate` and `repos clone` commands, its declared
   context below, and no instruction files or tree. It never searches the file
-  system. With `--no-clone` (and over MCP, for now) it also never writes: no
+  system. With `--no-clone` (over MCP, `clone: false`) it also never writes: no
   clone, no record, and no `clone` field.
 - `repository` (`id`, `title`, `aliases`, `hub`, `concept`): the concept to read.
 - What the concept's `context` declares (below), all empty without one:
@@ -244,8 +258,8 @@ pointers marked `missing`. `repos`, `list_repos` and the routing skill work for
 every repository whatever its `context`; `validate` fails on all of it, unknown
 references included.
 
-Over MCP it is `open_repo` (`repository`, optional `path`, `role` and `checkMcp`), offered only over stdio
-(see `remote`), with the same result. It is the operation the routing skill and
+Over MCP it is `open_repo` (`repository`, optional `path`, `role`, `checkMcp` and `clone`), offered only over stdio
+(see `remote`), with the same result; it clones only on a server started with `--allow-write` (see Clone on open). It is the operation the routing skill and
 the global rule name for resolving a repository.
 
 ### Declaring context
