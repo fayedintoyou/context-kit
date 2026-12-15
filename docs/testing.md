@@ -1,5 +1,7 @@
 # Testing
 
+Run `npm run test:quick` to check CLI and MCP help, repository resolution and which transports expose local repository tools. PRs and main still run the full suites. A newer commit cancels unfinished checks on the same PR.
+
 Behavior is proven end to end and linked to the spec scenario it demonstrates.
 `npm test` runs `test/spec-links.test.mjs`, which fails when a scenario in
 `openspec/specs` or an in-flight change has no linked test, or a link names a

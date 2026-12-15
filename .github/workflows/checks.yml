@@ -2,10 +2,17 @@ name: checks
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   schedule:
     - cron: '17 9 * * 1'
   workflow_dispatch:
+
+# Newer commits supersede unfinished PR runs. Main, releases and audits run independently.
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
