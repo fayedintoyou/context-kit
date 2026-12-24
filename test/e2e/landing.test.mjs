@@ -88,7 +88,7 @@ const pull = (extra = {}) => ({ number: 7, state: 'open', merged: false, draft: 
   title: 'Widget guide', body: null, user: { login: 'faye' },
   base: { ref: 'main', sha: OLD, repo: { full_name: 'acme/widgets' } },
   head: { ref: 'feature', sha: A, repo: { full_name: 'acme/widgets' } }, ...extra });
-const file = (filename, status = 'modified', previous_filename) => ({ filename, status, ...(previous_filename ? { previous_filename } : {}) });
+const file = (filename, status = 'modified', previous_filename, changes = 2) => ({ filename, status, changes, ...(previous_filename ? { previous_filename } : {}) });
 const checkRun = (id, name, suite, conclusion = 'success', extra = {}) => ({ id, name, head_sha: A,
   status: conclusion === null ? 'in_progress' : 'completed', conclusion,
   html_url: `https://github.com/acme/widgets/actions/runs/${suite}/job/${id}`, app: { slug: 'github-actions' }, check_suite: { id: suite }, ...extra });
@@ -635,6 +635,29 @@ test('--skip-review posts the skip before the merge and reports it', async t => 
   const unposted = routes({ files: [file('lib/x.mjs')] });
   unposted[`POST ${R}/issues/7/comments`] = [{ status: 403, message: 'Resource not accessible by integration' }];
   refused(await land(unposted, [...LAND, '--skip-review', 'typo']), 'POST_FAILED');
+});
+
+// spec: pull-request-landing / A skip too large to go unread
+test('--skip-review refuses a change over the limit, counting neither tests nor routine paths', async t => {
+  const { land } = await machine(t);
+  const sized = files => {
+    const routed = routes({ files, pr: { changed_files: files.length } });
+    routed[`POST ${R}/issues/7/comments`] = [{ body: { id: 88, html_url: 'https://github.com/acme/widgets/pull/7#issuecomment-88' } }];
+    return routed;
+  };
+  const lines = (name, changes) => file(name, 'modified', undefined, changes);
+  const skip = [...LAND, '--skip-review', 'small'];
+  const large = await land(sized([lines('lib/x.mjs', 30), lines('lib/y.mjs', 11)]), skip);
+  refused(large, 'REVIEW_SKIP_TOO_LARGE');
+  assert.match(large.error.message, /changes 41 lines outside its tests.*40 or fewer.*one fresh agent/);
+  assert.deepEqual([large.error.details.lines, large.error.details.limit], [41, 40]);
+  assert.ok(!large.keys.some(key => key.startsWith('POST') && key.includes('/comments')), 'nothing posted');
+  const tested = landed(await land(sized([lines('lib/x.mjs', 40), lines('test/x.test.mjs', 500), lines('docs/x.md', 500)]), skip));
+  assert.equal(tested.review.status, 'skipped');
+  // Moving source among the tests doesn't hide what changed in it.
+  refused(await land(sized([file('test/x.mjs', 'renamed', 'lib/x.mjs', 41)]), skip), 'REVIEW_SKIP_TOO_LARGE');
+  // Without a line count the size can't be judged, so it isn't taken as small.
+  refused(await land(sized([{ filename: 'lib/x.mjs', status: 'modified' }]), skip), 'EVIDENCE_INCOMPLETE');
 });
 
 // spec: pull-request-landing / A branch that can't be deleted

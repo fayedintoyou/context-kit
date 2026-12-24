@@ -141,16 +141,18 @@ Merge with `context-kit pr land <n> --sha <tested-sha>` rather than a raw `gh` m
 It lands the pull request only when it is open, targets the default branch, isn't
 conflicting or behind a required merge queue, and its head is the SHA you tested;
 the repository's expected checks all passed on that head; and, for substantial work,
-an output review record approves that head, or you pass `--skip-review "<reason>"`,
-which is posted on the pull request. It re-reads the head, base and checks just
+an output review record approves that head, or, for a change of 40 lines or fewer
+outside its tests and routine paths, you pass `--skip-review "<reason>"`, which is
+posted on the pull request. It re-reads the head, base and checks just
 before merging, merges pinned to the SHA, then deletes the branch only when that's
 safe and reports the pull requests that were based on it. The `commands` help topic
 has every flag and refusal code.
 
 Each repository owns its gate in `.context-kit/landing.json` on its default branch:
 the checks it expects, each named by its exact producer (app, and for Actions the
-workflow file and event) with an optional skip reason, and the paths that count as
-routine. Everything else is substantial. The pull request that adds the first policy
+workflow file and event) with an optional skip reason, the paths that count as
+routine, and, if 40 lines doesn't suit it, how large a change may skip review
+(`"skipReview": { "maxLines": 20 }`). Everything else is substantial. The pull request that adds the first policy
 lands with `--bootstrap-policy`. The toolkit ships the mechanism; which checks matter
 and which paths are routine is each repository's decision.
 
