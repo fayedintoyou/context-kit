@@ -3,10 +3,9 @@
 ## Why
 
 `--skip-review` accepts any change with any reason, and the refusal that asks for a review
-offers it as an equal choice. In one workspace's history, landings that skipped review were
-mostly 0 to 39 lines, as meant, but also product changes of 43 to 75 lines and one of
-3,582. In repeated trials an agent asked to build a small feature skipped its review in
-five of six runs with today's messages.
+offers it as an equal choice. Of 22 real landings that skipped review, sixteen changed 0
+to 39 lines outside tests, as meant. The others changed 43, 50, 67, 75, 444 (a head moved
+after its review) and 3,582.
 
 ## What Changes
 
