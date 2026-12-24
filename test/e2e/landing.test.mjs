@@ -640,8 +640,8 @@ test('--skip-review posts the skip before the merge and reports it', async t => 
 // spec: pull-request-landing / A skip too large to go unread
 test('--skip-review refuses a change over the limit, counting neither tests nor routine paths', async t => {
   const { land } = await machine(t);
-  const sized = files => {
-    const routed = routes({ files, pr: { changed_files: files.length } });
+  const sized = (files, policy = POLICY) => {
+    const routed = routes({ policy, files, pr: { changed_files: files.length } });
     routed[`POST ${R}/issues/7/comments`] = [{ body: { id: 88, html_url: 'https://github.com/acme/widgets/pull/7#issuecomment-88' } }];
     return routed;
   };
@@ -649,11 +649,17 @@ test('--skip-review refuses a change over the limit, counting neither tests nor 
   const skip = [...LAND, '--skip-review', 'small'];
   const large = await land(sized([lines('lib/x.mjs', 30), lines('lib/y.mjs', 11)]), skip);
   refused(large, 'REVIEW_SKIP_TOO_LARGE');
-  assert.match(large.error.message, /changes 41 lines outside its tests.*40 or fewer.*one fresh agent/);
+  assert.match(large.error.message, /changes 41 lines outside tests and routine paths.*40 or fewer.*one fresh agent/);
   assert.deepEqual([large.error.details.lines, large.error.details.limit], [41, 40]);
   assert.ok(!large.keys.some(key => key.startsWith('POST') && key.includes('/comments')), 'nothing posted');
-  const tested = landed(await land(sized([lines('lib/x.mjs', 40), lines('test/x.test.mjs', 500), lines('docs/x.md', 500)]), skip));
+  const tested = landed(await land(sized([lines('lib/x.mjs', 40), lines('test/x.test.mjs', 500), lines('app/test/helper.mjs', 500), lines('docs/x.md', 500)]), skip));
   assert.equal(tested.review.status, 'skipped');
+  // A broad routine glob exempts neither what it excludes nor what is always substantial.
+  const broad = { ...POLICY, routine: { paths: ['**/*.md', '**/*.yml'], excludePaths: ['prompts/**'] } };
+  for (const path of ['prompts/agent.md', '.github/workflows/checks.yml']) refused(await land(sized([lines(path, 41)], broad), skip), 'REVIEW_SKIP_TOO_LARGE');
+  // The policy's own limit.
+  refused(await land(sized([lines('lib/x.mjs', 11)], { ...POLICY, skipReview: { maxLines: 10 } }), skip), 'REVIEW_SKIP_TOO_LARGE');
+  landed(await land(sized([lines('lib/x.mjs', 90)], { ...POLICY, skipReview: { maxLines: 90 } }), skip));
   // Moving source among the tests doesn't hide what changed in it.
   refused(await land(sized([file('test/x.mjs', 'renamed', 'lib/x.mjs', 41)]), skip), 'REVIEW_SKIP_TOO_LARGE');
   // Without a line count the size can't be judged, so it isn't taken as small.
