@@ -16,6 +16,7 @@
     "hub": "node bin/hub.mjs",
     "validate": "node bin/hub.mjs validate",
     "test": "node --test",
+    "test:shard": "node scripts/run-shard.mjs",
     "spec-links": "node scripts/spec-links.mjs",
     "skills-ref": "node scripts/skills-ref.mjs"
   },
