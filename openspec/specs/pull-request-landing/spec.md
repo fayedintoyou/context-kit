@@ -79,7 +79,7 @@ Each check the policy expects SHALL have a successful latest run on the head SHA
 - **THEN** the first refuses with `CHECKS_NONE_EXPECTED`, and the second posts the reason on the pull request before merging
 
 ### Requirement: Review before substantial work lands
-Work SHALL be substantial unless every changed path matches the policy's routine exemption; no label makes it routine, and workflow files, `.context-kit/`, OpenSpec deltas and the `substantial` label always make it substantial. It SHALL land only with an output review record approving its head SHA, the newest for that SHA deciding, or a `--skip-review` reason posted first.
+Work SHALL be substantial unless every changed path matches the policy's routine exemption; no label makes it routine, and workflow files, `.context-kit/`, OpenSpec deltas and the `substantial` label always make it substantial. It SHALL land only with an output review record approving its head SHA, the newest for that SHA deciding, or a `--skip-review` reason posted first, which a change over 40 lines outside tests and routine paths, or the policy's `skipReview.maxLines`, SHALL NOT use.
 
 #### Scenario: Source changes are substantial
 - **WHEN** a pull request changing source files, labelled `routine`, is landed without a review record
@@ -100,6 +100,10 @@ Work SHALL be substantial unless every changed path matches the policy's routine
 #### Scenario: An explicit skip
 - **WHEN** a substantial pull request without a review record is landed with `--skip-review` and a reason
 - **THEN** a comment recording the skip and its reason is posted before the merge, and the result reports the skip
+
+#### Scenario: A skip too large to go unread
+- **WHEN** a substantial pull request changing 41 lines of source is landed with `--skip-review`, and another changing 40 lines of source and hundreds of its tests and routine docs
+- **THEN** the first refuses with `REVIEW_SKIP_TOO_LARGE`, posting nothing and naming the size, the limit and how to get a review, and the second merges
 
 ### Requirement: Outcomes after the merge
 After a merge the command SHALL confirm it, delete the head branch only when it is this repository's, unmoved and unshared, and report the pull requests that were based on it. It SHALL report failed cleanup as `merged_cleanup_incomplete`, count a lost response as merged only if merged at the requested head, else `MERGE_UNKNOWN`, and never retry a merge.
