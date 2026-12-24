@@ -109,7 +109,9 @@ refuse (`INVALID_POLICY`).
   or `.context-kit/`, OpenSpec change deltas and the `substantial` label always
   make it substantial; no label makes it routine. Substantial work needs a review
   record (below) approving the head, or `--skip-review "<reason>"`, posted on the
-  pull request before the merge. Otherwise `REVIEW_MISSING`, naming the files.
+  pull request before the merge. Otherwise `REVIEW_MISSING`, naming the files. A skip
+  is for small changes: over 40 lines outside tests and routine paths, or the policy's
+  `skipReview.maxLines`, it refuses with `REVIEW_SKIP_TOO_LARGE`.
 
 **Review records** are pull request comments or review bodies holding:
 

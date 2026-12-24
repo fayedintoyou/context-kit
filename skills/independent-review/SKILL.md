@@ -27,6 +27,16 @@ models and tools from the live runtime rather than hard-coded provider names.
 If independent execution is unavailable, disclose that limitation; self-review
 is not independent review.
 
+### A pull request's review, at its smallest
+
+For a feature or fix of ordinary size, one fresh agent is enough, and takes minutes. Give it
+the checkout or worktree path, the base and head SHAs, what was asked for in the user's
+words, and: read the diff, run the change with empty, odd and hostile input, break each new
+condition once to see whether a test notices, edit nothing, and return findings with the
+line and what goes wrong. Fix what holds up, have it look at the fix if that was material,
+and post the record below for the head you will land. Skipping (`--skip-review`) is for a
+change of a few lines, whatever the test results.
+
 ## Evaluate
 
 For plans, examine whether the proposal solves the actual problem, what simpler
