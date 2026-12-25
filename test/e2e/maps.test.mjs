@@ -1483,8 +1483,9 @@ test('a hub map warns context_stale for each cited concept that is out of date o
 // spec: behavior-maps / Rendering ignores the clock
 test('rendering a hub map gives the same JSON and Mermaid before and after a cited concept goes out of date', async t => {
   const { cli, mcp, annotate } = await brightdesk(t);
-  // Rendering takes no instant, so this crosses a real stale_after a few seconds ahead.
-  const staleAt = Math.ceil(Date.now() / 1000) * 1000 + 4000;
+  // Rendering takes no instant, so this crosses a real stale_after, far enough ahead
+  // for a slow machine to render first.
+  const staleAt = Math.ceil(Date.now() / 1000) * 1000 + 10000;
   await annotate('policies/escalation', `stale_after: ${new Date(staleAt).toISOString().replace('.000Z', 'Z')}`);
   const render = async () => {
     const outputs = [];

@@ -55,42 +55,7 @@ version.
 **Pending notes for the next release.** Each change that needs a line in the GitHub release
 notes adds it here. When a release is cut, copy these into its notes and clear this list.
 
-- **Session brief.** `context-kit session` prints your repositories, hubs, and projects the
-  workspace doesn't have, and `agents install` adds a session-start hook that runs it in
-  Claude Code and Codex. **On each machine, upgrade and run `agents install` once.** Codex
-  runs the hook only once you trust it (`/hooks`, or `agents install --trust-codex-hook`).
-  The brief looks at folder names in your home directory; `session-ignore.txt` in the
-  workspace leaves folders out. An older core neither shows nor removes the hook.
-- **Settings files are edited in place.** `agents install` and `uninstall` now change only
-  their own entries in `settings.json` and `hooks.json`, write through a symbolic link instead
-  of replacing it, check for another program's change just before writing, and keep the previous
-  version beside a user-scope file for an hour. A file that isn't UTF-8, lists a key twice where
-  those entries go, or has a malformed hook group is now refused, without quoting its text.
-
-- **Guidance.** A workspace's `guidance/` pieces say how you want agents to work.
-  `agents guidance` writes them to files of Context Kit's own for Claude Code, Codex and
-  Antigravity, `repos sync` refreshes them, `agents status` and `agents uninstall` cover
-  them, and `get_guidance` serves them over MCP (over HTTP only the `chat` pieces, also as
-  the session's `instructions`). Nothing is written until you run `agents guidance`.
-  **Upgrade every machine's core before using it:** an older one keeps its last files and
-  its `status` can't show them.
-- **Hardened clones.** `repos clone` and `repos setup --clone` now run one hardened git
-  clone: an explicit protocol allowlist (never `ext` or `fd`), hooks off, no submodule
-  recursion, no prompts, and nothing left behind on failure. An `insteadOf` rewrite to a
-  transport that isn't allowed now fails, including an https upstream pointed at a local
-  mirror. This changes explicit clones, not only clone on open.
-- **`my-hubs` skill.** A workspace with a hub generates a `my-hubs` skill beside
-  `my-repos`, which names the workspace's own hubs by title and keywords so an agent reads
-  a hub when you mention its topic. `agents install` and `repos sync` install and refresh
-  it, and `agents uninstall` removes it. **Every workspace has a hub, so every workspace
-  generates `my-hubs`: any second workspace on a machine now gets `WORKSPACE_CONFLICT` from
-  `agents install` (it did only with registered repositories before), until `--force` takes
-  the launcher and generated skills over.** A hub without a `title` is named by its whole id
-  as words, and a new workspace's hub has a `title` and `keywords`.
-- **Hub `title` and `keywords`.** `hub.json` accepts the optional `title` and `keywords`.
-  Cores older than this release reject a `hub.json` that uses them, so a teammate on an
-  older core can't validate or read that workspace or fetch it as a mount. Upgrade the
-  core before adding them to a shared hub (see [format](format.md)).
+(none)
 
 ## Dev builds
 
