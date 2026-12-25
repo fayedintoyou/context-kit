@@ -33,7 +33,8 @@ versions, so a failure on one shows on both.
 
 `node scripts/run-shard.mjs --check 6` lists the suite whole and dealt into 6 shards without
 running a test, and fails when the shards hold different tests, a shard is empty, or a shard matrix
-in `.github/workflows/checks.yml` lacks one of its shards. Shard 1 runs it in CI. Shards need
+in `.github/workflows/checks.yml` or `release.yml` lacks one of its shards. Shard 1 runs it in CI.
+The release workflow shards each executable's suite the same way, two or three shards a platform. Shards need
 Node 22.15 or later (`module.registerHooks`); `npm test` is unchanged.
 
 ## End-to-end first

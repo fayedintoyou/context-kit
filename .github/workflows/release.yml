@@ -54,17 +54,28 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # Each executable's suite runs in shards (scripts/run-shard.mjs, docs/testing.md "Shards"), more of them where the
+  # machine is slower. The two macOS builds share five shards: GitHub runs five macOS jobs at once.
   test:
+    name: test (${{ matrix.asset }}, ${{ matrix.shard }})
     needs: build
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest, asset: context-kit-linux-x64 }
-          - { runner: ubuntu-24.04-arm, asset: context-kit-linux-arm64 }
-          - { runner: macos-latest, asset: context-kit-darwin-arm64 }
-          - { runner: macos-15-intel, asset: context-kit-darwin-x64 }
-          - { runner: windows-latest, asset: context-kit-windows-x64.exe, windows: true }
+          - { runner: ubuntu-latest, asset: context-kit-linux-x64, shard: 1/3 }
+          - { runner: ubuntu-latest, asset: context-kit-linux-x64, shard: 2/3 }
+          - { runner: ubuntu-latest, asset: context-kit-linux-x64, shard: 3/3 }
+          - { runner: ubuntu-24.04-arm, asset: context-kit-linux-arm64, shard: 1/3 }
+          - { runner: ubuntu-24.04-arm, asset: context-kit-linux-arm64, shard: 2/3 }
+          - { runner: ubuntu-24.04-arm, asset: context-kit-linux-arm64, shard: 3/3 }
+          - { runner: macos-latest, asset: context-kit-darwin-arm64, shard: 1/2 }
+          - { runner: macos-latest, asset: context-kit-darwin-arm64, shard: 2/2 }
+          - { runner: macos-15-intel, asset: context-kit-darwin-x64, shard: 1/3 }
+          - { runner: macos-15-intel, asset: context-kit-darwin-x64, shard: 2/3 }
+          - { runner: macos-15-intel, asset: context-kit-darwin-x64, shard: 3/3 }
+          - { runner: windows-latest, asset: context-kit-windows-x64.exe, shard: 1/2, windows: true }
+          - { runner: windows-latest, asset: context-kit-windows-x64.exe, shard: 2/2, windows: true }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -87,12 +98,12 @@ jobs:
       - if: ${{ !matrix.windows }}
         run: chmod +x dist/context-kit-*
       - if: ${{ !matrix.windows }}
-        run: npm test
+        run: node scripts/run-shard.mjs ${{ matrix.shard }}
         env:
           CONTEXT_KIT_TEST_BINARY: dist/${{ matrix.asset }}
       # The rest of the suite has never run on Windows (docs/testing.md, "Windows").
       - if: matrix.windows
-        run: node --test --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/instance.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs test/e2e/executable.test.mjs
+        run: node scripts/run-shard.mjs ${{ matrix.shard }} --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/instance.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs test/e2e/executable.test.mjs
         env:
           CONTEXT_KIT_TEST_BINARY: dist/${{ matrix.asset }}
 
