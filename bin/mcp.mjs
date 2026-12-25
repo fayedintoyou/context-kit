@@ -19,7 +19,7 @@ try {
     allowWrite: Boolean(options['--allow-write']), source: 'mcp', transport: http ? 'http' : 'stdio', ...(http ? { machine: http.machine } : {}) };
   const create = await serverFactory(selection, { skillPrompts: !options['--no-skill-prompts'] });
   if (http) await serveHttp(create, http);
-  else await create().connect(new StdioServerTransport());
+  else await (await create()).connect(new StdioServerTransport());
 } catch (error) {
   process.stderr.write(JSON.stringify({ error: errorData(error) }) + '\n');
   process.exitCode = 1;

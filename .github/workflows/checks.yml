@@ -158,7 +158,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node scripts/run-shard.mjs ${{ matrix.shard }} --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/instance.test.mjs test/e2e/repo-context.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs
+      - run: node scripts/run-shard.mjs ${{ matrix.shard }} --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/guidance.test.mjs test/e2e/instance.test.mjs test/e2e/repo-context.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs
 
   windows:
     needs: [tested, windows-shard]

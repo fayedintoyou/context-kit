@@ -58,7 +58,7 @@ chmod +x context-kit-<os>-<arch>
 With Node.js 22 or newer, `npx` does the same:
 
 ```sh
-npx -y github:fayedintoyou/context-kit#v0.2.1 setup ~/context --addons reflect,review --agent claude,codex
+npx -y github:fayedintoyou/context-kit#v0.3.0 setup ~/context --addons reflect,review --agent claude,codex
 ```
 
 On another machine, `setup --from <workspace-git-url>` joins that workspace instead:
@@ -109,6 +109,12 @@ Your own skills are addons too: put `addons/<name>/addon.json` (`name`,
 workspace and enable it. Enabled addons live in `context-kit.json`; `--addons
 none` gives just the core, and opt-in addons such as `maps` are enabled only when
 named (`--addons maps,specs`).
+
+A workspace can also say how you want agents to work, once for every tool and
+machine: Markdown pieces in `guidance/`, each naming the tools and systems it is for.
+`agents guidance` writes what each of Claude Code, Codex and Antigravity gets to a file
+of its own, never editing one you wrote; the pull hook keeps it current; other tools and
+chat apps read it with `get_guidance`. See [Format](docs/format.md#guidance).
 
 From inside a workspace:
 

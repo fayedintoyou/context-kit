@@ -309,6 +309,48 @@ npm run agents -- uninstall [--agent claude,codex]
 
 Restart the agent after installing or changing addons.
 
+## Guidance files
+
+`agents guidance` turns on writing what a tool gets from the workspace's `guidance/`
+pieces (see `commands`) to a file of Context Kit's own where the tool reads personal
+instructions. It is separate from `agents install` and off until you run it.
+
+```sh
+npm run agents -- guidance [--agent claude,codex,antigravity] [--off] [--force]
+```
+
+| Tool | File |
+|---|---|
+| Claude Code | `rules/context-kit-guidance.md` under `$CLAUDE_CONFIG_DIR` (default `~/.claude`) |
+| Codex | `AGENTS.md` under `$CODEX_HOME` (default `~/.codex`) |
+| Antigravity | `~/.gemini/config/rules/context-kit-guidance.md`, with `trigger: always_on` |
+
+`--agent` defaults to `claude,codex`; `--off` alone turns all three off. `gemini`,
+`copilot` and `cursor` are reported `unsupported`; they have `get_guidance`. Codex reads
+`AGENTS.override.md` instead when it holds text, and the result says so.
+
+- It never edits a file someone else wrote. Where the path holds one, even with the very
+  same text, or a symbolic link, the tool is `conflict` (`GUIDANCE_FOREIGN`) and nothing
+  changes: move that text into a piece, remove the file and run it again. Because
+  ownership is the file itself, an editor that saves by renaming a new file into place
+  makes it a file Context Kit didn't write. Directories on the way must be real ones
+  (`SYMLINKED_PATH`).
+- A file of its own that you edited is kept (`edited`, `GUIDANCE_EDITED`) until
+  `--force`, which first copies it beside itself as `<name>.context-kit-kept-<time>`.
+  Writes and removals check the file again just before the swap; an edit landing between
+  that check and the swap itself can still be lost.
+- Only the workspace that owns the launcher turns guidance on (`WORKSPACE_CONFLICT`),
+  so run `agents install` there first.
+- `repos sync`, which the pull hook runs, rewrites the files of the tools that are on and
+  removes one whose text became empty. A piece that can't be used leaves the last file
+  and is reported there; skills still sync. A tool stays on until `--off` or uninstall.
+- `agents status` lists each file once the workspace has pieces: `installed`, `stale`,
+  `edited`, `missing`, `off`, `conflict` or `pending` (an interrupted write, which the
+  next run finishes). `agents uninstall` removes unedited files; one it keeps also keeps
+  the pull hooks and launcher.
+- The record is `.state/guidance.json`, which older cores never read: a machine on an
+  older core keeps its last files and its `status` doesn't show them.
+
 ## The executable
 
 The core also ships as one executable per platform (`context-kit-<os>-<arch>`, on GitHub

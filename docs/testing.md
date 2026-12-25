@@ -83,7 +83,7 @@ exercises. Prefer extending an end-to-end test.
 ## Windows
 
 The `windows` job in `.github/workflows/checks.yml` runs the link check and the
-`agents`, `instance`, `repo-context`, `repos` and `workspace` suites natively on `windows-latest`
+`agents`, `guidance`, `instance`, `repo-context`, `repos` and `workspace` suites natively on `windows-latest`
 with Node 24, and is a required check. Helpers in `test/e2e/support/platform.mjs`
 keep tests portable:
 
@@ -132,6 +132,9 @@ keep tests portable:
   - `repo-context`: *the same commit checked out at two paths …*: the two checkouts
     hash differently on Windows (not yet explained).
 
+  Parts of two `guidance` tests return early on Windows: the symbolic links in *a file
+  Context Kit did not write …* and in *validate and guidance refuse a piece …*.
+
   Parts of three tests are skipped the same way: the unwritable half of *an
   unwritable or symlinked shared directory keeps every legacy Codex copy* (its
   symlinked half runs), and the file-mode checks in *the launcher runs the workspace
@@ -173,6 +176,8 @@ Tests start the kit through `test/e2e/support/core.mjs`, never `bin/*.mjs` direc
     file the install created is deleted on uninstall …*: a Node preload races the edit.
   - `agents`: *a late write through a descriptor …*: a Node preload writes late.
   - `agents`: *an uninstall that loses the agents lock …*: a Node preload takes the lock.
+  - `guidance`: *an edited file is kept …* and *a write killed after the swap …*: a Node
+    preload edits or kills during a write.
   - `archival`: *SIGINT/SIGTERM during a rehearsal …*: a Node preload slows OpenSpec.
   - `merge-guard`: *workspaces run from the same core share one guard entry*: the
     executable gives each workspace its own entry (`Tripwire per workspace`).

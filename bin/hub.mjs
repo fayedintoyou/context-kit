@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { initWorkspace, selectRoot, KIT_ACTOR } from '../lib/workspace.mjs';
-import { installAgents, agentStatus, uninstallAgents, setupWorkspace, joinWorkspace } from '../lib/install.mjs';
+import { installAgents, agentStatus, uninstallAgents, agentGuidance, setupWorkspace, joinWorkspace } from '../lib/install.mjs';
 import { execute } from '../lib/operations.mjs';
 import { resolve } from 'node:path';
 import { parseArgs } from '../lib/arguments.mjs';
@@ -17,6 +17,8 @@ const help = `Usage: context-kit [--root <directory>] <command>        (context-
   agents install [--agent claude,codex,gemini,copilot,cursor|all] [--scope user|project] [--project <dir>] [--name <server>] [--link] [--force] [--adopt] [--allow-write] [--global-mcp]
       [--global-rule | --no-global-rule]   (a Claude Code user rule; kept by later installs until --no-global-rule)
   agents status | agents uninstall [--agent claude,codex] [--force] [--adopt]
+  agents guidance [--agent claude,codex,antigravity] [--off] [--force]   (guidance/ pieces in each tool's own file)
+  guidance [--tool <tool>] [--system macos/linux/windows]   (what a tool would get)
   list | validate
   context <hub-id> [--inbox | --no-inbox]   (workspace hubs' inbox notes are included unless --no-inbox; --inbox adds mounted hubs' too)
   browse <hub-id> [directory] [--offset <n>] [--inbox | --no-inbox]
@@ -47,7 +49,7 @@ Root precedence: --root, CONTEXT_KIT_ROOT, toolkit checkout (read-only).`;
 try {
   const { options, positional } = parseArgs(process.argv.slice(2), ['--root', '--inbox', '--no-inbox', '--store', '--kit', '--by', '--offset', '--frontmatter', '--file', '--addons', '--agent', '--scope', '--project', '--link', '--force', '--adopt', '--allow-write', '--global-mcp', '--global-rule', '--no-global-rule', '--name', '--help', '--path', '--ref', '--to', '--check', '--alias', '--title', '--concept', '--description', '--ready', '--rehearse',
     '--sha', '--repo', '--wait', '--timeout', '--method', '--skip-review', '--no-checks', '--bootstrap-policy', '--depth', '--scan', '--clone', '--ask',
-    '--source', '--strict', '--format', '--write', '--hub', '--at', '--full', '--role', '--budget', '--seed', '--check-mcp', '--no-clone', '--from'], ['--scan']);
+    '--source', '--strict', '--format', '--write', '--hub', '--at', '--full', '--role', '--budget', '--seed', '--check-mcp', '--no-clone', '--from', '--off', '--tool', '--system'], ['--scan']);
   if (options['--help']) { process.stdout.write(help + '\n'); }
   else {
     const [command, ...args] = positional;
@@ -63,6 +65,10 @@ try {
     if (!['agents', 'setup'].includes(command) && installFlags.some(flag => options[flag])) fail('INVALID_INPUT', 'Install options apply only to agents and setup');
     if (options['--addons'] && !['init', 'setup'].includes(command)) fail('INVALID_INPUT', '--addons applies only to init and setup');
     if (options['--from'] !== undefined && command !== 'setup') fail('INVALID_INPUT', '--from applies only to setup');
+    const guiding = command === 'agents' && args[0] === 'guidance';
+    if (options['--off'] && !guiding) fail('INVALID_INPUT', '--off applies only to agents guidance');
+    if ((options['--tool'] || options['--system']) && command !== 'guidance') fail('INVALID_INPUT', '--tool and --system apply only to guidance');
+    if (guiding && installFlags.some(flag => !['--agent', '--force'].includes(flag) && options[flag])) fail('INVALID_INPUT', 'agents guidance takes only --agent, --off and --force');
     const installArgs = () => installFlags.flatMap(flag => options[flag] === undefined ? [] : options[flag] === true ? [flag] : [flag, options[flag]]);
     if (command === 'setup' && options['--from'] !== undefined) {
       if (args.length > 1) fail('INVALID_INPUT', help);
@@ -87,6 +93,7 @@ try {
       }
       else if (args[0] === 'status' && args.length === 1) result = await agentStatus(root);
       else if (args[0] === 'uninstall' && args.length === 1) result = await uninstallAgents(root, installOptions());
+      else if (guiding && args.length === 1) result = await agentGuidance(root, { agents: list(options['--agent']), off: Boolean(options['--off']), force: Boolean(options['--force']) });
       else fail('INVALID_INPUT', help);
     } else {
       if (options['--kit']) fail('INVALID_INPUT', '--kit applies only to init');
@@ -99,7 +106,7 @@ try {
       const landFlags = ['--sha', '--repo', '--wait', '--timeout', '--method', '--skip-review', '--no-checks', '--bootstrap-policy'];
       if (landFlags.some(flag => options[flag] !== undefined) && !(command === 'pr' && args[0] === 'land')) fail('INVALID_INPUT', `${landFlags.join(', ')} apply only to pr land`);
       const selection = { ...await selectRoot(options['--root'] || process.env.CONTEXT_KIT_ROOT), source: 'cli', actor: options['--by'] || KIT_ACTOR, allowWrite: true };
-      const count = { help: [0, 1], addons: [0], skills: [0], list: [0], validate: [0], context: [1], browse: [1, 2], read: [1, 2], search: [1], 'read-skill': [2], capture: [2] };
+      const count = { help: [0, 1], guidance: [0], addons: [0], skills: [0], list: [0], validate: [0], context: [1], browse: [1, 2], read: [1, 2], search: [1], 'read-skill': [2], capture: [2] };
       const mapsBehaviors = command === 'maps' && args[0] === 'behaviors';
       if (options['--inbox'] && !['context', 'search', 'browse', 'read'].includes(command) && !mapsBehaviors) fail('INVALID_INPUT', '--inbox applies only to context, search, browse, read and maps behaviors');
       if (options['--no-inbox'] && !['context', 'search', 'browse', 'read'].includes(command)) fail('INVALID_INPUT', '--no-inbox applies only to context, search, browse and read');
@@ -151,7 +158,12 @@ try {
         } else if (args.length === 0) result = await execute(selection, 'list_repos');
         else if (args[0] === 'locate' && args.length === 3) result = await execute(selection, 'locate_repo', { repository: args[1], path: args[2] });
         else if (args[0] === 'clone' && [2, 3].includes(args.length)) result = await execute(selection, 'clone_repo', { repository: args[1], ...(args[2] ? { path: args[2] } : {}) });
-        else if (args[0] === 'sync' && args.length === 1) result = await execute(selection, 'sync_repos');
+        else if (args[0] === 'sync' && args.length === 1) {
+          result = await execute(selection, 'sync_repos');
+          // The one line the pull hook lets through: sync still succeeds, but a person should know.
+          const stale = result.results.filter(item => item.kind === 'guidance' && item.action === 'failed');
+          if (stale.length) process.stderr.write(`context-kit: guidance was not refreshed, so agents still have the earlier text: ${stale[0].reason.replace(/\s+/g, ' ')}\n`);
+        }
         else if (repoOpen && [2, 3].includes(args.length)) result = await execute(selection, 'open_repo', { repository: args[1], ...(args[2] === undefined ? {} : { path: args[2] }), ...role, ...(options['--no-clone'] ? { clone: false } : {}) });
         else if (repoPack && args.length === 3) result = await execute(selection, 'context_pack', { repository: args[1], pack: args[2], ...role,
           ...(options['--budget'] === undefined ? {} : { budget: Number(options['--budget']) }), seed: Boolean(options['--seed']) });
@@ -209,6 +221,7 @@ try {
         const includeInbox = options['--inbox'] ? true : options['--no-inbox'] ? false : undefined;
         if (command === 'list') result = await execute(selection, 'list_hubs');
         if (command === 'validate') result = await execute(selection, 'validate_hubs');
+        if (command === 'guidance') result = await execute(selection, 'show_guidance', { tool: options['--tool'], system: options['--system'] });
         if (command === 'context') result = await execute(selection, 'get_context', { id: args[0], includeInbox });
         if (command === 'browse') {
           const offset = options['--offset'] === undefined ? 0 : Number(options['--offset']);
