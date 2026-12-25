@@ -56,8 +56,8 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # Each executable's suite runs in shards (scripts/run-shard.mjs, docs/testing.md "Shards"), more of them where the
-  # machine is slower. The two macOS builds share five shards: GitHub runs five macOS jobs at once.
+  # Each executable's suite runs in shards (scripts/run-shard.mjs, docs/testing.md "Shards"), but not the
+  # Apple silicon one: GitHub often has no second machine of that kind free, and a job that waits too long is cancelled.
   test:
     name: test (${{ matrix.asset }}, ${{ matrix.shard }})
     needs: build
@@ -71,8 +71,7 @@ jobs:
           - { runner: ubuntu-24.04-arm, asset: context-kit-linux-arm64, shard: 1/3 }
           - { runner: ubuntu-24.04-arm, asset: context-kit-linux-arm64, shard: 2/3 }
           - { runner: ubuntu-24.04-arm, asset: context-kit-linux-arm64, shard: 3/3 }
-          - { runner: macos-latest, asset: context-kit-darwin-arm64, shard: 1/2 }
-          - { runner: macos-latest, asset: context-kit-darwin-arm64, shard: 2/2 }
+          - { runner: macos-latest, asset: context-kit-darwin-arm64, shard: 1/1 }
           - { runner: macos-15-intel, asset: context-kit-darwin-x64, shard: 1/3 }
           - { runner: macos-15-intel, asset: context-kit-darwin-x64, shard: 2/3 }
           - { runner: macos-15-intel, asset: context-kit-darwin-x64, shard: 3/3 }
