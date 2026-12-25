@@ -1,5 +1,8 @@
 # session-brief Specification
 
+## Purpose
+The session brief gives every agent session, on each machine that uses a workspace, the person's repositories and hubs from its first turn, and names projects the workspace doesn't know yet so agents keep it current.
+
 ## ADDED Requirements
 
 ### Requirement: The brief
