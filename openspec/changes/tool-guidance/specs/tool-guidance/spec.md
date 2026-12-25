@@ -3,34 +3,53 @@
 ## ADDED Requirements
 
 ### Requirement: Guidance pieces
-A workspace MAY hold Markdown pieces in `guidance/`, each optionally naming the tools and systems it is for. The system SHALL render, in file-name order, the pieces for one tool on one system, and refuse unknown fields, tools or systems with `INVALID_GUIDANCE` and a result over 12,000 characters with `GUIDANCE_TOO_LARGE`.
+A workspace MAY hold Markdown pieces in `guidance/`, each optionally naming tools and systems. The system SHALL compose, in file-name order, the pieces for one tool on one system; a piece naming no tools SHALL reach every local tool and never `chat`. Unknown fields, tools or systems, and more than 12,000 characters for one tool, SHALL refuse.
 
 #### Scenario: Two tools, two texts
-- **WHEN** a workspace has a piece for every tool, one for `codex` on `macos` and one for `chat`, and guidance is printed for each tool on macOS and on Linux
-- **THEN** Codex on macOS gets the first two, Codex on Linux the first, and `chat` the first and third
+- **WHEN** a workspace has a piece naming nothing, one for `codex` on `macos` and one for `chat`
+- **THEN** Codex on macOS gets the first two in order, Codex on Linux the first, and `chat` only the third
 
-#### Scenario: A piece that can't be read
-- **WHEN** a piece names an unknown tool, or the pieces for a tool are too long together
-- **THEN** `validate` and `guidance` refuse, naming the file or the tool and its size
+#### Scenario: Pieces that can't be used
+- **WHEN** a piece names an unknown tool, the pieces for a tool are too long, or a `chat` piece holds the workspace's path
+- **THEN** `validate` and `guidance` refuse, naming the piece or the tool
 
-### Requirement: Pointers fit the reader
-A piece SHALL name hub documents as `{{concept <hub>:/<concept>}}`, rendered as the document's path in this machine's clone for tools with files and as the `read_concept` call for `chat`. `validate` SHALL refuse a pointer to a document that doesn't exist, and `{{workspace}}` in a piece that can reach `chat`.
+### Requirement: Guidance files
+`agents guidance` SHALL write a tool's text to a file wholly its own where that tool reads personal instructions, only when the path is free or holds what Context Kit wrote. Any other content and symbolic links SHALL be left untouched and reported. Tools with no such file SHALL be `unsupported`.
 
-#### Scenario: One pointer, two readers
-- **WHEN** a piece pointing at a concept is rendered for `claude` and for `chat`
-- **THEN** the first holds a path that opens the document and the second the `read_concept` arguments that return it, with no local path
+#### Scenario: Each tool its own file
+- **WHEN** guidance is turned on for Claude Code, Codex, Gemini CLI, Antigravity, Copilot CLI and Cursor
+- **THEN** each of the first five has a file with its own text in the place its documentation names, and Cursor is `unsupported`
 
-### Requirement: Guidance for the connected client
-The MCP server SHALL tell the client's tool from the name it declares, treating unknown clients over HTTP as `chat`, and SHALL offer that tool's guidance through `get_guidance` and, unless this workspace installed it into that tool on this machine, through `instructions` cut to 2,000 characters.
+#### Scenario: Someone else's file
+- **WHEN** `AGENTS.md` exists with a person's text, or is a symbolic link
+- **THEN** it is `conflict`, unchanged, and the message says how to migrate
 
-#### Scenario: A phone app connects
-- **WHEN** a client named `claude-ai` connects over HTTP
-- **THEN** its `instructions` and `get_guidance` hold the `chat` pieces and no path on the serving machine
+#### Scenario: Edited since
+- **WHEN** a guidance file was edited and is refreshed, and then with `--force`
+- **THEN** it is kept as `edited`, and then replaced with the edited copy saved beside it
 
-#### Scenario: A tool that already has it
-- **WHEN** Codex connects over stdio, with its guidance installed and then without
-- **THEN** `instructions` are absent the first time and hold Codex's guidance the second, and `get_guidance` returns it both times
+#### Scenario: A second workspace
+- **WHEN** a workspace that doesn't own this machine's launcher turns guidance on
+- **THEN** it refuses with `WORKSPACE_CONFLICT` and writes nothing
 
-#### Scenario: An edit while the server runs
-- **WHEN** a piece changes after a client connected
-- **THEN** its next `get_guidance` returns the new text
+### Requirement: Guidance stays current
+Sync after a pull SHALL refresh the files of tools that are on and remove a file whose text became empty. `agents status` SHALL report each file's state, and turning a tool off or uninstalling SHALL remove its unedited file.
+
+#### Scenario: A pull changes a piece
+- **WHEN** a pull edits a piece, and a later one deletes `guidance/`
+- **THEN** after the hook runs the files hold the new text, and then are gone
+
+#### Scenario: Status and removal
+- **WHEN** a piece changes without a sync, and guidance is then turned off
+- **THEN** status says `stale`, and afterwards the file is gone and status says `off`
+
+### Requirement: Guidance over MCP
+`get_guidance` SHALL return, over HTTP, the `chat` text whatever the client is named, and over stdio the text for the tool given or, without one, for the client's declared name. Over HTTP a session's `instructions` SHALL hold the `chat` text, up to 2,000 characters.
+
+#### Scenario: A remote client
+- **WHEN** clients named `claude-ai` and `codex-mcp-client` connect over HTTP
+- **THEN** both get the `chat` text from `get_guidance` and in `instructions`, and none of the local pieces
+
+#### Scenario: A local client
+- **WHEN** clients named `codex-mcp-client` and `something-else` connect over stdio, and a piece is then edited
+- **THEN** the first gets Codex's text and the second the pieces naming no tools, and the next call has the edit

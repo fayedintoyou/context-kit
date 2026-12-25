@@ -1,73 +1,77 @@
 # Design
 
+An independent plan review (2026-12-24) found the first design not ready: it edited files a
+person writes in, let the client choose what a remote server sends, and depended on a private
+SDK method. This is the smaller design that came out of it.
+
 ## Pieces
 
-`guidance/<name>.md` in the workspace root, in file-name order (`10-delivery.md`, `20-…`).
-Optional front matter; anything else in it is `INVALID_GUIDANCE`:
+`guidance/<name>.md` in the workspace, composed in file-name order. Optional front matter:
 
     ---
-    tools: [claude, codex, gemini, copilot, cursor]   # default: every tool
-    systems: [macos, linux, windows]                  # default: every system
+    tools: [claude, codex]      # default: every local tool, never chat
+    systems: [macos]            # default: every system
     ---
 
-Tools: `claude`, `codex`, `gemini`, `copilot`, `cursor`, and `chat` for apps with no shell or
-checkout (Claude and ChatGPT on the web and phone, Gemini's app). A client the server doesn't
-know is `chat` over HTTP, and over stdio gets the pieces that name no tools.
+Local tools: `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`. `chat` is a remote
+app with no shell or files, and a piece reaches it only by naming it. Any other field, tool or
+system is `INVALID_GUIDANCE`, and more than 12,000 characters for one tool is
+`GUIDANCE_TOO_LARGE`. `validate` checks every combination. A `chat` text holding this workspace's
+path or the home directory is refused too: it could only be a mistake.
 
-`{{concept <hub>:/<concept>}}` names a hub document. A tool with files gets its absolute path
-in this machine's clone; `chat` gets the `read_concept` call that opens it. An unknown concept
-fails `validate`, so a rename can't leave a dead pointer. `{{workspace}}` is the clone's path;
-a piece that can reach `chat` may not use it.
+No template language: pieces name hub documents as people do (`~/context/hubs/…`, or a concept
+reference for `chat`).
 
-The rendered text is at most 12,000 characters per tool (`GUIDANCE_TOO_LARGE`): it is loaded
-into every session.
+## Files
 
-## Where it goes
+| Tool | File |
+| --- | --- |
+| claude | `$CLAUDE_CONFIG_DIR` or `~/.claude`, `rules/context-kit-guidance.md` |
+| codex | `$CODEX_HOME` or `~/.codex`, `AGENTS.md` |
+| gemini | `$GEMINI_CLI_HOME` or `~`, `.gemini/GEMINI.md` |
+| antigravity | `~/.gemini/config/rules/context-kit-guidance.md`, front matter `trigger: always_on` |
+| copilot | `$COPILOT_HOME` or `~/.copilot`, `instructions/context-kit-guidance.instructions.md` |
+| cursor | none: `unsupported`, use `get_guidance` |
 
-| Tool | Place | How |
-| --- | --- | --- |
-| Claude Code | `~/.claude/rules/context-kit-guidance.md` | own file, as the global rule |
-| Codex | `$CODEX_HOME/AGENTS.md`, or `AGENTS.override.md` when that holds text, since Codex then reads only it | marked block |
-| Gemini CLI, Antigravity | `~/.gemini/GEMINI.md` | marked block |
-| Copilot CLI | `~/.copilot/instructions/context-kit.instructions.md` | own file |
-| Cursor | none it can own | `unsupported`; the MCP server serves it |
+`agents guidance --agent claude,codex,…` turns a tool on; `--off` turns it off and removes the
+file. Every file is wholly Context Kit's. `.state/guidance.json` holds, per tool, the path and
+the hash written. A write happens only when the path is free, already holds exactly the text to
+write, or still holds the recorded hash. Otherwise:
 
-Sources: openai/codex `codex-home/src/instructions/mod.rs`; Gemini CLI and Antigravity's rules
-docs; GitHub's Copilot CLI "add custom instructions". To re-check before building.
+- `conflict` / `GUIDANCE_FOREIGN`: something else is there, or it is a symbolic link. Nothing is
+  written; the message says to move that text into a guidance piece, or remove the file, and
+  run it again. Codex and Gemini read one file, so for them this is the migration step.
+- `edited`: the file changed since. Kept, unless `--force`, which first copies it beside itself
+  as `<name>.context-kit-kept-<time>`.
 
-Guidance is on whenever the workspace has a `guidance/` directory; removing it removes what
-was installed. User scope only.
+New files are hard-linked into place, which fails if one appeared; replacements are renamed over
+after reading the hash again. Codex reads `AGENTS.override.md` first when it holds text, so the
+result carries a warning when one does.
 
-**Own files** reuse the global rule's code (record by file identity and hash, symlink refusal,
-interrupted-write recovery), made generic over name, path and text.
+Two workspaces: `agents guidance` refuses unless this workspace owns the launcher, as install
+does (`WORKSPACE_CONFLICT`).
 
-**Marked block:** between `<!-- context-kit guidance: start … -->` and `… end -->`. Install
-replaces only the text between, leaving every other byte. The record holds the block's hash:
-an edited block is `edited` and kept unless `--force`. Missing, repeated or half markers
-refuse (`GUIDANCE_MALFORMED`). A file that is a symbolic link refuses (`SYMLINKED_PATH`),
-naming the target. Uninstall removes the block, and the file only if install created it and
-nothing else is left.
+## Staying current
 
-**Shell file:** one more Claude Code hook entry, `SessionStart`, that appends
-`guidance/shell.sh` to `$CLAUDE_ENV_FILE`. The guard's settings code is made generic over
-event and entry. Codex has no equivalent; its pieces say in words what the file does.
+`repos sync`, which the pull hook runs, rewrites the files of the tools that are on, by the same
+rules, and removes one whose text became empty. `agents status` lists each as `installed`,
+`stale`, `edited`, `missing` or `off`; `agents uninstall` removes them. A machine whose core
+predates this keeps its last files; `status` there can't show them, so the release notes say to
+upgrade first.
 
 ## Over MCP
 
-`lib/guidance.mjs` maps `clientInfo.name` to a tool. The low-level `Server` fixes
-`instructions` before the client is known, so the factory registers its own `initialize`
-handler around the SDK's. A tool that has guidance installed on this machine by this workspace
-gets none, or it would read everything twice; others get theirs, cut at 2,000 characters with
-a line saying `get_guidance` has the rest, because clients trim long instructions.
+`get_guidance` is read-only. Over HTTP it takes no argument and always returns `chat`, whatever
+the client calls itself, and the server passes the same text, up to 2,000 characters, as
+`instructions` when it builds a session's server. Over stdio it takes an optional `tool` and
+otherwise goes by the client's declared name: `claude-code`, `codex-mcp-client`,
+`gemini-cli-mcp-client`, `antigravity-client`, `cursor…`, `copilot…`; an unknown one gets the pieces
+that name no tools. It is read at each call, so an edit needs no restart.
 
-`get_guidance` is read-only, on both transports, with `tool` optional and defaulting to the
-caller. Its description asks chat apps to call it before the first answer about the person's
-own work: OpenAI documents that ChatGPT reads `instructions`; for claude.ai it is unconfirmed.
-
-Guidance is read at each call, so a server started before an edit isn't stale.
+What a remote client can read is unchanged: every hub the origin exposes. Guidance adds nothing
+that isn't marked `chat`.
 
 ## Not doing
 
-- Per-machine pieces: `systems` covers what differs today.
-- Editing a person's shell profile.
-- Syncing a tool's own memory. Moving facts into hubs is the workspace's work.
+Editing blocks inside other people's files; per-client `initialize`; per-machine pieces; shell
+setup; a tool's own memory.
