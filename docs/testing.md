@@ -1,5 +1,7 @@
 # Testing
 
+Run `npm run test:quick` to check CLI and MCP help, repository resolution and which transports expose local repository tools. PRs and main still run the full suites. A newer commit cancels unfinished checks on the same PR.
+
 Behavior is proven end to end and linked to the spec scenario it demonstrates.
 `npm test` runs `test/spec-links.test.mjs`, which fails when a scenario in
 `openspec/specs` or an in-flight change has no linked test, or a link names a
@@ -15,6 +17,32 @@ merge commit), the failure says so: if the branch is behind the base, update it
 and re-run; otherwise link the test.
 A requirement no slice names is always required, and so is every scenario of a sliced change whose progress can't be read, as in a
 shallow clone; the output says why. Archive still needs every scenario linked.
+
+## Shards
+
+CI splits each suite across parallel jobs. `node scripts/run-shard.mjs 2/6` runs shard 2 of 6 of
+what `npm test` runs; extra arguments and files go to `node --test`. A preload
+(`scripts/shard/`) serves each test file's `node:test` so that a top-level test registers only in
+its shard: a file's tests are numbered in the order it registers them and dealt round-robin, so a
+slow file spreads over every shard. Test files, names and assertions are unchanged, and a new
+test or file joins the shards by itself. Shard names are `structural shard (22, 2/6)`,
+`windows shard (1/3)` and `executable shard (4/6)`; `structural`, `windows` and `executable` are
+the checks `.context-kit/landing.json` names, and each fails when any shard of its job failed, was
+cancelled or was skipped. `structural (22)` and `structural (24)` both read the shards of both Node
+versions, so a failure on one shows on both.
+
+`node scripts/run-shard.mjs --check 6` lists the suite whole and dealt into 6 shards without
+running a test, and fails when the shards hold different tests, a shard is empty, or a shard matrix
+in `.github/workflows/checks.yml` or `release.yml` lacks one of its shards. Shard 1 runs it in CI.
+The release workflow shards each executable's suite the same way, two or three shards a platform, except
+Apple silicon, which runs whole because GitHub often has no second machine free. Shards need
+Node 22.15 or later (`module.registerHooks`); `npm test` is unchanged.
+
+## Main after a merge
+
+A push to main whose files a pull request's passed `checks` run already tested doesn't run the suites again
+(`tested` in `checks.yml`): it runs only the link check, which reads main's new history. The weekly run and a
+manual run (`gh workflow run checks.yml`) always test everything.
 
 ## End-to-end first
 

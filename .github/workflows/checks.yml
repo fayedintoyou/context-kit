@@ -2,10 +2,17 @@ name: checks
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   schedule:
     - cron: '17 9 * * 1'
   workflow_dispatch:
+
+# Newer commits supersede unfinished PR runs. Main, releases and audits run independently.
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -15,11 +22,87 @@ env:
   DO_NOT_TRACK: '1'
 
 jobs:
-  structural:
+  # Names the tree this run tests (the pull request merged into its base), for main to find.
+  tree:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    steps:
+      - id: tree
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" -q .tree.sha)
+          echo "$tree" > tree.txt
+          echo "sha=$tree" >> "$GITHUB_OUTPUT"
+      # A courtesy to main: without it, main tests everything. A run started again replaces its own.
+      - if: steps.tree.outputs.sha
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: tested-${{ steps.tree.outputs.sha }}
+          path: tree.txt
+          retention-days: 14
+          overwrite: true
+
+  # A squash merge usually puts on main exactly the files its pull request just tested. When a passed run of this
+  # workflow, from a branch of this repository, tested the same tree, main runs only what reads its new history: the
+  # link check. Anything else (main had moved, a fork, a question GitHub didn't answer) tests everything.
+  tested:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      same: ${{ steps.look.outputs.same }}
+    steps:
+      - id: look
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          tree=$(gh api "repos/$REPO/git/commits/$GITHUB_SHA" -q .tree.sha)
+          runs=$(gh api "repos/$REPO/actions/artifacts?name=tested-$tree&per_page=100" \
+            -q ".artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == $REPO_ID) | .workflow_run.id")
+          for run in $runs; do
+            passed=$(gh api "repos/$REPO/actions/runs/$run" \
+              -q '.event == "pull_request" and .conclusion == "success" and .path == ".github/workflows/checks.yml"')
+            if [ "$passed" = true ]; then
+              echo "same=true" >> "$GITHUB_OUTPUT"
+              echo "Tree $tree passed in ${{ github.server_url }}/$REPO/actions/runs/$run, so its suites don't run again." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "No passed pull request run tested tree $tree: testing it here."
+      - if: steps.look.outputs.same == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: steps.look.outputs.same == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - if: steps.look.outputs.same == 'true'
+        run: npm ci && node --test test/spec-links.test.mjs
+
+  # The suites run in parallel shards (scripts/run-shard.mjs, docs/testing.md "Shards"). The
+  # shard jobs are named for their shard; the jobs below them keep the names `.context-kit/landing.json`
+  # expects, and fail when any shard failed, was cancelled or was skipped, unless main's tree had already passed (`tested`).
+  structural-shard:
+    name: structural shard (${{ matrix.node }}, ${{ matrix.shard }})
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         node: [22, 24]
+        shard: ['1/6', '2/6', '3/6', '4/6', '5/6', '6/6']
     steps:
       # Full history: the link check reads which slices have landed from commit trailers, and in a
       # shallow clone it can't, so it requires every scenario of a sliced change.
@@ -31,17 +114,40 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm test
-      - run: node bin/hub.mjs validate
-      - run: npx --no-install openspec validate --all --strict --no-interactive
+      - run: node scripts/run-shard.mjs ${{ matrix.shard }}
+      # Once per Node version: the shards between them hold every test exactly once, and
+      # the checks that are not tests.
+      - if: startsWith(matrix.shard, '1/')
+        run: node scripts/run-shard.mjs --check 6
+      - if: startsWith(matrix.shard, '1/')
+        run: node bin/hub.mjs validate
+      - if: startsWith(matrix.shard, '1/')
+        run: npx --no-install openspec validate --all --strict --no-interactive
+
+  structural:
+    needs: [tested, structural-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - run: test "${{ needs.structural-shard.result }}" = success || { test "${{ needs.structural-shard.result }}" = skipped && test "${{ needs.tested.outputs.same }}" = true; }
 
   # Native Windows: the install, workspace and repository suites and the link check, on Node 24.
   # Tests that need POSIX facilities skip there with a reason (docs/testing.md lists them); the
   # Windows-only scenarios run only here. The core is checked out with LF endings, as npm installs
   # it; tests that need a CRLF checkout (core.autocrlf=true, Git for Windows' default) set it up.
-  windows:
+  windows-shard:
+    name: windows shard (${{ matrix.shard }})
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -52,13 +158,28 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node --test --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/guidance.test.mjs test/e2e/instance.test.mjs test/e2e/repo-context.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs
+      - run: node scripts/run-shard.mjs ${{ matrix.shard }} --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/guidance.test.mjs test/e2e/instance.test.mjs test/e2e/repo-context.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs
+
+  windows:
+    needs: [tested, windows-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.windows-shard.result }}" = success || { test "${{ needs.windows-shard.result }}" = skipped && test "${{ needs.tested.outputs.same }}" = true; }
 
   # The single executable (scripts/build-binary.mjs): the Linux x64 build that ships, with the
-  # whole suite run against it (docs/testing.md, "The executable").
-  executable:
+  # whole suite run against it (docs/testing.md, "The executable"). Each shard builds it: the build
+  # takes about a second, less than handing one build to the shards.
+  executable-shard:
+    name: executable shard (${{ matrix.shard }})
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/6', '2/6', '3/6', '4/6', '5/6', '6/6']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,9 +193,16 @@ jobs:
           bun-version-file: .bun-version
       - run: npm ci
       - run: node scripts/build-binary.mjs --target linux-x64
-      - run: npm test
+      - run: node scripts/run-shard.mjs ${{ matrix.shard }}
         env:
           CONTEXT_KIT_TEST_BINARY: dist/context-kit-linux-x64
+
+  executable:
+    needs: [tested, executable-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.executable-shard.result }}" = success || { test "${{ needs.executable-shard.result }}" = skipped && test "${{ needs.tested.outputs.same }}" = true; }
 
   # A fresh structural audit and requirement checklist. Semantic review stays a
   # separate, evidence-based task (skills/audit-canonical-specs/SKILL.md).

@@ -13,9 +13,11 @@
     "node": ">=22"
   },
   "scripts": {
+    "test:quick": "node --test --test-name-pattern=\"help|^repos open |^open_repo and context_pack\" test/e2e/help.test.mjs test/e2e/repo-context.test.mjs",
     "hub": "node bin/hub.mjs",
     "validate": "node bin/hub.mjs validate",
     "test": "node --test",
+    "test:shard": "node scripts/run-shard.mjs",
     "spec-links": "node scripts/spec-links.mjs",
     "skills-ref": "node scripts/skills-ref.mjs"
   },
