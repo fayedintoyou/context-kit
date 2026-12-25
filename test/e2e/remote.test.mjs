@@ -116,9 +116,10 @@ test('HTTP lists the same tools and returns the same context as stdio', async t 
   assert.ok(localTools.some(tool => tool.name === 'which_repo'));
   // Descriptions match too, except where a tool's says its paths are the serving machine's.
   const httpTools = (await http.listTools()).tools;
-  const withoutDescription = ({ description, ...tool }) => tool;
+  // get_guidance takes no argument over HTTP (tool-guidance / Guidance over MCP).
+  const withoutDescription = ({ description, ...tool }) => tool.name === 'get_guidance' ? { ...tool, inputSchema: null } : tool;
   assert.deepEqual(httpTools.map(withoutDescription), localTools.filter(tool => !localOnlyOperations().includes(tool.name)).map(withoutDescription));
-  for (const tool of httpTools) if (tool.name !== 'list_repos') assert.equal(tool.description, localTools.find(item => item.name === tool.name).description, tool.name);
+  for (const tool of httpTools) if (!['list_repos', 'get_guidance'].includes(tool.name)) assert.equal(tool.description, localTools.find(item => item.name === tool.name).description, tool.name);
   // Equivalent results: the same, with the workspace root labeled as the serving machine's.
   const call = client => client.callTool({ name: 'get_context', arguments: { id: 'personal/main' } });
   const [overHttp, overStdio] = [await call(http), await call(local)];
@@ -622,7 +623,7 @@ async function pathsWorkspace({ base, workspace, env }) {
 // Valid arguments for every tool the HTTP server may list; each set is one call. A tool listed
 // over HTTP that is missing here fails the sweep, so a new tool is swept as soon as it is added.
 const sweepCalls = {
-  help: [{}, { topic: 'remote' }], list_hubs: [{}], list_addons: [{}], list_repos: [{}], list_skills: [{}], validate_hubs: [{}], list_mounts: [{}], list_spec_stores: [{}],
+  help: [{}, { topic: 'remote' }], get_guidance: [{}], list_hubs: [{}], list_addons: [{}], list_repos: [{}], list_skills: [{}], validate_hubs: [{}], list_mounts: [{}], list_spec_stores: [{}],
   get_context: [{ id: 'personal/main', includeInbox: true }, { id: 'other' }], search_context: [{ query: 'room' }, { query: 'herons' }],
   browse_hub: [{ id: 'personal/main' }, { id: 'other' }], read_concept: [{ id: 'personal/main', concept: 'room' }, { concept: 'other:/README' }],
   read_skill: [{ id: 'personal/main', reference: 'kit:context-kit' }],
