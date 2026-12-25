@@ -79,7 +79,7 @@ test('each tool and system gets the pieces naming it, in file-name order, and ch
 
 // spec: tool-guidance / Pieces that can't be used
 test('validate and guidance refuse a piece that cannot be used, naming it or the tool', async t => {
-  const { base, home, workspace, run, piece } = await fixture(t);
+  const { base, home, workspace, run, runIn, piece } = await fixture(t);
   const refused = async (code, pattern, args = ['guidance', '--tool', 'codex']) => {
     for (const command of [['validate'], args]) {
       const { error } = await run(...command);
@@ -100,6 +100,13 @@ test('validate and guidance refuse a piece that cannot be used, naming it or the
   for (const path of spelled) {
     await piece('phone', ['tools: [chat]'], `Read ${path}`);
     await refused('INVALID_GUIDANCE', /phone\.md: a chat piece/, ['guidance', '--tool', 'chat']);
+  }
+  // A workspace whose own name holds %20, as it is and as a link.
+  const odd = join(base, 'my%20 notes');
+  assert.equal((await runIn()('init', odd)).code, 0);
+  for (const path of [odd, fileUrl(odd), odd.replaceAll(' ', '\\ ')]) {
+    await piece('phone', ['tools: [chat]'], `Read ${path}/hubs`, odd);
+    assert.equal((await runIn(odd)('validate')).error?.code, 'INVALID_GUIDANCE', path);
   }
   // Another directory that merely starts the same is not this one.
   await piece('phone', ['tools: [chat]'], `Read ${home}-old and ~/context/hubs.`);
@@ -249,6 +256,28 @@ fs.rename = async (from, to) => { if ([from, to].some(path => String(path).endsW
     await guide('--agent', 'codex', '--force');
   }
   assert.deepEqual((await readdir(dirname(files.codex))).filter(name => !name.includes('-kept-')), ['AGENTS.md']);
+  // An edit that can't be put back is named, not deleted, and the next run puts it back.
+  const stuck = `const { rename, link } = fs;
+const refuse = () => { throw Object.assign(new Error('refused'), { code: 'EACCES' }); };
+let late = false;
+fs.rename = async (from, to) => {
+  if (late) return String(to).endsWith(${JSON.stringify(sep)} + 'AGENTS.md') ? refuse() : rename(from, to);
+  if ([from, to].some(path => String(path).endsWith(${JSON.stringify(sep)} + 'AGENTS.md'))) { late = true; await fs.appendFile(${JSON.stringify(files.codex)}, 'stuck\\n'); }
+  return rename(from, to);
+};
+fs.link = async (from, to) => late ? refuse() : link(from, to);`;
+  await piece('10-all', [], 'Write once.');
+  for (const [args, action, body] of [[[], 'failed', 'Write less.'], [['--off'], 'kept', 'Write once.']]) {
+    const [result] = (await preloaded(machine, stuck, ['agents', 'guidance', '--agent', 'codex', ...args])).results;
+    assert.equal(result.action, action);
+    const aside = (await readdir(dirname(files.codex))).find(name => name.startsWith('.AGENTS.md.context-kit-'));
+    assert.ok(result.reason.includes(aside), result.reason);
+    assert.equal(await read(join(dirname(files.codex), aside)), `${body}\nstuck\n`);
+    assert.deepEqual(outcome((await guide('--agent', 'codex')).codex), ['edited', 'GUIDANCE_EDITED']);
+    assert.equal(await read(files.codex), `${body}\nstuck\n`);
+    await guide('--agent', 'codex', '--force');
+  }
+  assert.deepEqual((await readdir(dirname(files.codex))).filter(name => !name.includes('-kept-')), ['AGENTS.md']);
 });
 
 // spec: tool-guidance / Interrupted write
@@ -275,6 +304,28 @@ fs.rm = async (path, ...rest) => { await real(path, ...rest); if (String(path).i
   assert.equal((await machine.run('repos', 'sync')).code, 0);
   assert.equal(await exists(files.codex), false);
   await guide('--agent', 'codex');
+  // Killed with the old file under a second name, or moved aside: the next run leaves only the file.
+  const stop = `process.platform === 'win32' ? process.reallyExit(137) : process.kill(process.pid, 'SIGKILL')`;
+  const linked = `const real = fs.link; fs.link = async (from, to) => { await real(from, to); if (String(to).endsWith('-old')) ${stop}; };`;
+  const aside = `const real = fs.rename; fs.rename = async (from, to) => { await real(from, to); if (String(to).includes('-removing-')) ${stop}; };`;
+  await piece('10-all', [], 'Write once.');
+  for (const [source, args] of [[linked, []], [aside, ['--off']]]) {
+    assert.equal((await preloaded(machine, source, ['agents', 'guidance', '--agent', 'codex', ...args])).killed, 'SIGKILL');
+    assert.equal((await readdir(dirname(files.codex))).some(name => name.startsWith('.AGENTS.md.context-kit-')), true);
+    await guide('--agent', 'codex');
+    assert.equal(await read(files.codex), 'Write once.\n');
+    assert.deepEqual(await readdir(dirname(files.codex)), ['AGENTS.md']);
+  }
+  // The global rule shares this: opted out or uninstalled, a plain install doesn't bring it back.
+  const rule = join(machine.home, '.claude/rules/context-kit.md');
+  for (const args of [['install', '--agent', 'claude', '--no-global-rule'], ['uninstall', '--agent', 'claude']]) {
+    assert.equal((await machine.run('agents', 'install', '--agent', 'claude', '--global-rule')).code, 0);
+    assert.equal(await exists(rule), true);
+    assert.equal((await preloaded(machine, gone, ['agents', ...args])).killed, 'SIGKILL');
+    await install();
+    assert.equal(await exists(rule), false, args.join(' '));
+  }
+  await piece('10-all', [], 'Write briefly.');
   // Killed before the swap: the same text someone else puts there meanwhile is still theirs.
   await guide('--agent', 'codex', '--off');
   const before = `fs.link = async () => process.platform === 'win32' ? process.reallyExit(137) : process.kill(process.pid, 'SIGKILL');`;
