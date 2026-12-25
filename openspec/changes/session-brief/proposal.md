@@ -17,10 +17,11 @@ a session start with its context has to arrive with Context Kit, on each machine
   checkouts, its hubs, the projects on this machine it doesn't know, and how to keep both current.
 - `agents install` adds a session-start hook that runs it to Claude Code and Codex, on macOS, Linux and
   Windows, as it adds the merge tripwire today. `setup`, which runs install, brings it to a new machine.
-- Codex runs a hook only once it is trusted. Install says so, and `--trust-codex-hook` records that trust
-  through Codex's own interface.
+- Codex runs a hook only once it is trusted. Install and status say whether it is, and
+  `--trust-codex-hook` trusts this one, once, through Codex's own interface.
 - `session-ignore.txt` in the workspace lists folders the brief should not call unknown, so the choice travels too.
-- Tools without such a hook are told to run `context-kit session` by a guidance piece the person writes.
+- Antigravity can be told to run `context-kit session` by a guidance piece. Gemini CLI, Copilot CLI and Cursor
+  are reported `unsupported` for now.
 
 ## Capabilities
 
@@ -30,7 +31,7 @@ a session start with its context has to arrive with Context Kit, on each machine
 
 ### Modified Capabilities
 
-None. The hook is a separate item in the install records, beside the tripwire.
+None. The hook has its own records, so an older core neither reports nor misreads it.
 
 ## Impact
 
