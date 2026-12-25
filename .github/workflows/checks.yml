@@ -34,11 +34,14 @@ jobs:
           tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" -q .tree.sha)
           echo "$tree" > tree.txt
           echo "sha=$tree" >> "$GITHUB_OUTPUT"
+      # A courtesy to main: without it, main tests everything. A run started again replaces its own.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: tested-${{ steps.tree.outputs.sha }}
           path: tree.txt
           retention-days: 14
+          overwrite: true
 
   # A squash merge usually puts on main exactly the files its pull request just tested. When a passed run of this
   # workflow, from a branch of this repository, tested the same tree, main runs only what reads its new history: the
