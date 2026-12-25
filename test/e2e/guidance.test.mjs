@@ -256,7 +256,8 @@ fs.rename = async (from, to) => { if ([from, to].some(path => String(path).endsW
     await guide('--agent', 'codex', '--force');
   }
   assert.deepEqual((await readdir(dirname(files.codex))).filter(name => !name.includes('-kept-')), ['AGENTS.md']);
-  // An edit that can't be put back is named, not deleted, and the next run puts it back.
+  // An edit that can't be put back is named, not deleted. The next run puts it back where the path
+  // is free, and beside the file where something newer is.
   const stuck = `const { rename, link } = fs;
 const refuse = () => { throw Object.assign(new Error('refused'), { code: 'EACCES' }); };
 let late = false;
@@ -273,7 +274,17 @@ fs.link = async (from, to) => late ? refuse() : link(from, to);`;
     const aside = (await readdir(dirname(files.codex))).find(name => name.startsWith('.AGENTS.md.context-kit-'));
     assert.ok(result.reason.includes(aside), result.reason);
     assert.equal(await read(join(dirname(files.codex), aside)), `${body}\nstuck\n`);
-    assert.deepEqual(outcome((await guide('--agent', 'codex')).codex), ['edited', 'GUIDANCE_EDITED']);
+    if (action === 'failed') await writeFile(files.codex, 'newer\n');
+    const { results } = (await run('agents', 'guidance', '--agent', 'codex')).json;
+    if (action === 'failed') {
+      assert.equal(results[0].action, 'recovered');
+      assert.equal(await read(results[0].kept), `${body}\nstuck\n`);
+      assert.equal(await read(files.codex), 'newer\n', 'what is in place is never replaced');
+      await rm(files.codex);
+      await guide('--agent', 'codex');
+      continue;
+    }
+    assert.deepEqual(outcome(results[0]), ['edited', 'GUIDANCE_EDITED']);
     assert.equal(await read(files.codex), `${body}\nstuck\n`);
     await guide('--agent', 'codex', '--force');
   }
@@ -325,6 +336,13 @@ fs.rm = async (path, ...rest) => { await real(path, ...rest); if (String(path).i
     await install();
     assert.equal(await exists(rule), false, args.join(' '));
   }
+  // Uninstall keeps an edited rule, and off: once the person removes it, it stays gone.
+  await machine.run('agents', 'install', '--agent', 'claude', '--global-rule');
+  await appendFile(rule, 'mine\n');
+  assert.equal((await machine.run('agents', 'uninstall', '--agent', 'claude')).json.results.find(item => item.kind === 'rule').action, 'kept');
+  await rm(rule);
+  await install();
+  assert.equal(await exists(rule), false);
   await piece('10-all', [], 'Write briefly.');
   // Killed before the swap: the same text someone else puts there meanwhile is still theirs.
   await guide('--agent', 'codex', '--off');
