@@ -7,6 +7,7 @@ import { parseArgs } from '../lib/arguments.mjs';
 import { fail, errorData } from '../lib/files.mjs';
 import { BINARY, KIT_ROOT, VERSION } from '../lib/runtime.mjs';
 import { installTarget, runStored, runningAs, workspacePin } from '../lib/core.mjs';
+import { failedBrief, hookOutput, sessionBrief } from '../lib/session.mjs';
 
 const help = `Usage: context-kit [--root <directory>] <command>        (context-kit help for topics)
   help [topic]
@@ -17,7 +18,9 @@ const help = `Usage: context-kit [--root <directory>] <command>        (context-
   agents install [--agent claude,codex,gemini,copilot,cursor|all] [--scope user|project] [--project <dir>] [--name <server>] [--link] [--force] [--adopt] [--allow-write] [--global-mcp]
       [--global-rule | --no-global-rule]   (a Claude Code user rule; kept by later installs until --no-global-rule)
   agents status | agents uninstall [--agent claude,codex] [--force] [--adopt]
+      [--trust-codex-hook]   (tell Codex to trust the session hook this install writes)
   agents guidance [--agent claude,codex,antigravity] [--off] [--force]   (guidance/ pieces in each tool's own file)
+  session [--hook]   (what a session is told when it starts; --hook prints it as the session-start hook's JSON)
   guidance [--tool <tool>] [--system macos/linux/windows]   (what a tool would get)
   list | validate
   context <hub-id> [--inbox | --no-inbox]   (workspace hubs' inbox notes are included unless --no-inbox; --inbox adds mounted hubs' too)
@@ -46,31 +49,48 @@ const help = `Usage: context-kit [--root <directory>] <command>        (context-
   pr land <number> --sha <tested-sha> [--repo owner/name] [--wait] [--timeout <minutes>] [--method squash/rebase/merge]
       [--skip-review "<reason>"] [--no-checks "<reason>"] [--bootstrap-policy]
 Root precedence: --root, CONTEXT_KIT_ROOT, toolkit checkout (read-only).`;
+// `session --hook` runs as a session starts: whatever fails, it prints the hook's JSON and exits 0.
+const hooking = process.argv.includes('session') && process.argv.includes('--hook');
+const hookFailed = error => { process.stdout.write(hookOutput(failedBrief(error))); process.exitCode = 0; };
+if (hooking) {
+  for (const event of ['uncaughtException', 'unhandledRejection']) process.on(event, error => { hookFailed(error); process.exit(); });
+  // A tool that stopped listening is not a failure.
+  process.stdout.on('error', () => process.exit(0));
+}
 try {
   const { options, positional } = parseArgs(process.argv.slice(2), ['--root', '--inbox', '--no-inbox', '--store', '--kit', '--by', '--offset', '--frontmatter', '--file', '--addons', '--agent', '--scope', '--project', '--link', '--force', '--adopt', '--allow-write', '--global-mcp', '--global-rule', '--no-global-rule', '--name', '--help', '--path', '--ref', '--to', '--check', '--alias', '--title', '--concept', '--description', '--ready', '--rehearse',
     '--sha', '--repo', '--wait', '--timeout', '--method', '--skip-review', '--no-checks', '--bootstrap-policy', '--depth', '--scan', '--clone', '--ask',
-    '--source', '--strict', '--format', '--write', '--hub', '--at', '--full', '--role', '--budget', '--seed', '--check-mcp', '--no-clone', '--from', '--off', '--tool', '--system'], ['--scan']);
+    '--source', '--strict', '--format', '--write', '--hub', '--at', '--full', '--role', '--budget', '--seed', '--check-mcp', '--no-clone', '--from', '--off', '--tool', '--system', '--hook', '--trust-codex-hook'], ['--scan']);
   if (options['--help']) { process.stdout.write(help + '\n'); }
   else {
     const [command, ...args] = positional;
     let result;
-    // The exit code of the stored executable an install was handed to; its output is already out.
+    // Set when the output is already out: by the stored executable an install was handed to (its
+    // exit code), or by `session`.
     let relayed;
     const list = value => value === undefined ? undefined : value === 'none' ? [] : value.split(',').map(item => item.trim()).filter(Boolean);
-    const installFlags = ['--agent', '--scope', '--project', '--name', '--link', '--force', '--adopt', '--allow-write', '--global-mcp', '--global-rule', '--no-global-rule'];
+    const installFlags = ['--agent', '--scope', '--project', '--name', '--link', '--force', '--adopt', '--allow-write', '--global-mcp', '--global-rule', '--no-global-rule', '--trust-codex-hook'];
     const installOptions = () => ({ agents: list(options['--agent']), scope: options['--scope'], project: options['--project'], name: options['--name'],
       link: Boolean(options['--link']), force: Boolean(options['--force']), adopt: Boolean(options['--adopt']), allowWrite: Boolean(options['--allow-write']), globalMcp: Boolean(options['--global-mcp']),
+      trustCodexHook: Boolean(options['--trust-codex-hook']),
       globalRule: options['--global-rule'] ? true : options['--no-global-rule'] ? false : undefined });
     if (options['--global-rule'] && options['--no-global-rule']) fail('INVALID_INPUT', 'Pass --global-rule or --no-global-rule, not both');
     if (!['agents', 'setup'].includes(command) && installFlags.some(flag => options[flag])) fail('INVALID_INPUT', 'Install options apply only to agents and setup');
     if (options['--addons'] && !['init', 'setup'].includes(command)) fail('INVALID_INPUT', '--addons applies only to init and setup');
     if (options['--from'] !== undefined && command !== 'setup') fail('INVALID_INPUT', '--from applies only to setup');
+    if (options['--hook'] && command !== 'session') fail('INVALID_INPUT', '--hook applies only to session');
     const guiding = command === 'agents' && args[0] === 'guidance';
     if (options['--off'] && !guiding) fail('INVALID_INPUT', '--off applies only to agents guidance');
     if ((options['--tool'] || options['--system']) && command !== 'guidance') fail('INVALID_INPUT', '--tool and --system apply only to guidance');
     if (guiding && installFlags.some(flag => !['--agent', '--force'].includes(flag) && options[flag])) fail('INVALID_INPUT', 'agents guidance takes only --agent, --off and --force');
     const installArgs = () => installFlags.flatMap(flag => options[flag] === undefined ? [] : options[flag] === true ? [flag] : [flag, options[flag]]);
-    if (command === 'setup' && options['--from'] !== undefined) {
+    if (command === 'session') {
+      if (args.length || Object.keys(options).some(flag => !['--root', '--hook'].includes(flag))) fail('INVALID_INPUT', help);
+      // Markdown, or the hook's JSON: not the CLI's JSON result.
+      const brief = await sessionBrief((await selectRoot(options['--root'] || process.env.CONTEXT_KIT_ROOT)).root);
+      process.stdout.write(options['--hook'] ? hookOutput(brief) : brief);
+      relayed = 0;
+    } else if (command === 'setup' && options['--from'] !== undefined) {
       if (args.length > 1) fail('INVALID_INPUT', help);
       if (options['--kit'] || options['--addons']) fail('INVALID_INPUT', "--kit and --addons don't apply to setup --from: the workspace's own pin and addons do");
       if (options['--root'] || options['--inbox'] || options['--no-inbox'] || options['--store']) fail('INVALID_INPUT', 'setup takes its destination as an argument');
@@ -257,6 +277,9 @@ try {
     }
   }
 } catch (error) {
-  process.stderr.write(JSON.stringify({ error: errorData(error) }) + '\n');
-  process.exitCode = 1;
+  if (hooking) hookFailed(error);
+  else {
+    process.stderr.write(JSON.stringify({ error: errorData(error) }) + '\n');
+    process.exitCode = 1;
+  }
 }
