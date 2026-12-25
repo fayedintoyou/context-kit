@@ -31,19 +31,18 @@ function listed(total, files) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-// A shard in the workflow that no job runs would lose its tests without a failing check, so each
-// shard matrix there must hold exactly 1/total .. total/total.
+// A shard in a workflow that no job runs would lose its tests without a failing check, so each shard
+// matrix there must hold exactly 1/total .. total/total. release.yml lists its shards by executable.
 function workflowShards() {
-  const jobs = parseYaml(readFileSync(join(root, '.github/workflows/checks.yml'), 'utf8')).jobs;
-  const problems = [];
-  for (const [name, job] of Object.entries(jobs)) {
-    const shards = job.strategy?.matrix?.shard;
-    if (!shards) continue;
-    const want = Array.from({ length: Number(String(shards[0]).split('/')[1]) }, (_, i) => `${i + 1}/${String(shards[0]).split('/')[1]}`);
-    if (JSON.stringify(shards.map(String)) !== JSON.stringify(want)) problems.push(`${name}: shards ${shards.join(', ')} are not ${want.join(', ')}`);
-    if (!shards.every(shard => String(shard).endsWith(`/${want.length}`))) problems.push(`${name}: the shards disagree about their total`);
-  }
-  return problems;
+  const jobsOf = file => parseYaml(readFileSync(join(root, '.github/workflows', file), 'utf8')).jobs;
+  const lists = Object.entries(jobsOf('checks.yml')).flatMap(([name, job]) => (job.strategy?.matrix?.shard ? [[name, job.strategy.matrix.shard]] : []));
+  const builds = Object.groupBy(jobsOf('release.yml').test.strategy.matrix.include, row => row.asset);
+  for (const [asset, rows] of Object.entries(builds)) lists.push([`release ${asset}`, rows.map(row => row.shard)]);
+  return lists.flatMap(([name, shards]) => {
+    const total = String(shards[0]).split('/')[1];
+    const want = Array.from({ length: Number(total) }, (_, i) => `${i + 1}/${total}`);
+    return JSON.stringify(shards.map(String)) === JSON.stringify(want) ? [] : [`${name}: shards ${shards.join(', ')} are not ${want.join(', ')}`];
+  });
 }
 
 if (first === '--check') {
