@@ -88,8 +88,8 @@ its place (on uninstall, dedup and forced replacement); at the end of the list i
 recorded, so a later install takes it again.
 
 **Writing** is shared with the tripwire, and changes it on purpose. Only the spans of what is added, replaced or
-removed change, so the rest of the file keeps its bytes (large numbers, keys listed twice outside `hooks`, layout). A
-key listed twice under `hooks`, a list or a group of the wrong type is refused untouched. The write is the checked one
+removed change, so the rest of the file keeps its bytes (large numbers, keys listed twice elsewhere, layout). A
+key listed twice where the edits are (`hooks`, its events, inside the two lists), text that isn't UTF-8, a list or a group of the wrong type is refused untouched. The write is the checked one
 MCP config files get: through a symbolic link to its target, only while the file is still what was read, computed again
 if not, up to four times, then refused (`SETTINGS_CONFLICT`). It keeps the previous version beside the file for an hour,
 except inside a project.

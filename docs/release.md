@@ -63,9 +63,9 @@ notes adds it here. When a release is cut, copy these into its notes and clear t
   workspace leaves folders out. An older core neither shows nor removes the hook.
 - **Settings files are edited in place.** `agents install` and `uninstall` now change only
   their own entries in `settings.json` and `hooks.json`, write through a symbolic link instead
-  of replacing it, never overwrite another program's change, and keep the previous version
-  beside a user-scope file for an hour. A file listing a key twice under `hooks`, or with a
-  malformed hook group, is now refused.
+  of replacing it, check for another program's change just before writing, and keep the previous
+  version beside a user-scope file for an hour. A file that isn't UTF-8, lists a key twice where
+  those entries go, or has a malformed hook group is now refused, without quoting its text.
 
 - **Guidance.** A workspace's `guidance/` pieces say how you want agents to work.
   `agents guidance` writes them to files of Context Kit's own for Claude Code, Codex and

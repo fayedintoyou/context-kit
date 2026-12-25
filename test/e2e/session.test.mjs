@@ -501,6 +501,26 @@ test('a malformed hook file is refused untouched, and an edited entry is kept un
     assert.equal(await read(file), bad);
     await rm(file);
   }
+  // Neither changed by a rewrite nor quoted: settings hold credentials.
+  for (const file of [m.settings, m.hooks]) {
+    const agent = file === m.settings ? 'claude' : 'codex';
+    for (const bad of [Buffer.concat([Buffer.from('{"note": "'), Buffer.from([0xff]), Buffer.from('"}')]), Buffer.from('{"env": {"KEY": PRIVATE_SECRET}}')]) {
+      await writeFile(file, bad);
+      for (const output of [await m.agents('install'), await m.agents('status')]) assert.doesNotMatch(JSON.stringify(output), /PRIV/);
+      assert.equal(byAgent(await m.agents('install'))[agent], 'refused');
+      assert.deepEqual(await readFile(file), bad);
+    }
+    await rm(file);
+  }
+  // Without a record, someone's own program given the same words is theirs.
+  await m.agents('install');
+  await m.agents('uninstall');
+  const own = { hooks: { SessionStart: [{ matcher: 'startup|clear|compact', hooks: [{ type: 'command', command: '/opt/tools/brief.mjs', args: ['--root', m.workspace, 'session', '--hook'], timeout: 15 }] }] } };
+  await put(m.settings, own);
+  assert.equal(byAgent(await m.agents('install', '--agent', 'claude')).claude, 'edited');
+  assert.deepEqual((await json(m.settings)).hooks.SessionStart, own.hooks.SessionStart);
+  await m.agents('uninstall');
+  await rm(m.settings, { force: true });
   await m.agents('install');
   const change = async (file, how) => {
     const value = await json(file);

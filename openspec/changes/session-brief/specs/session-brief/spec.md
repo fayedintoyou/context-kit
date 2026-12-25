@@ -47,7 +47,7 @@ At user scope `agents install` SHALL add one entry running `session --hook` at s
 - **THEN** each prints that workspace's brief
 
 #### Scenario: Beside other hooks
-- **WHEN** both files hold a person's own hooks, one written by hand and reached through a symbolic link, agents are installed twice and uninstalled, a hook is added after Context Kit's in `hooks.json`, or another program writes a file meanwhile
+- **WHEN** both files hold a person's own hooks, one written by hand and reached through a symbolic link, agents are installed twice and uninstalled, a hook is added after Context Kit's in `hooks.json`, or another program writes a file after it is read and before the last check
 - **THEN** the second install reports the hook unchanged, every other byte and the link are kept, each group keeps its position (an empty one holding a removed entry's place while others follow), and the other program's change is kept or nothing is written
 
 #### Scenario: Files the install created
@@ -55,8 +55,8 @@ At user scope `agents install` SHALL add one entry running `session --hook` at s
 - **THEN** the created file is gone, and the empty `hooks` is still there
 
 #### Scenario: Malformed or edited hook files
-- **WHEN** `hooks.json` isn't valid JSON, an event's list or a group in it is of the wrong type, a key under `hooks` is listed twice, or the entry was edited after install
-- **THEN** a malformed file is refused and untouched, and the edited entry is kept and reported `edited`
+- **WHEN** `hooks.json` isn't valid JSON, an event's list or a group in it is of the wrong type, a key is listed twice where the entries go, the file isn't UTF-8, or the entry was edited after install
+- **THEN** a malformed file is refused and untouched, no text of it is shown, and the edited entry is kept and reported `edited`
 
 #### Scenario: The core moves
 - **WHEN** the core an entry runs has since changed place, and agents are installed again
