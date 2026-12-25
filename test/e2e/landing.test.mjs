@@ -427,7 +427,7 @@ test('--wait polls until GitHub lists the workflow run behind a finished check, 
   // As on #55 and #56: the check run is done, but the head_sha listing hasn't caught up.
   lagging[runs] = [lagging[runs][0], lagging[runs][0], lagging[runs][0]];
   lagging[workflows] = [workflowPages([]), lagging[workflows][0], lagging[workflows][0]];
-  const result = await land(lagging, [...LAND, '--wait', '--timeout', '0.5']);
+  const result = await land(lagging, [...LAND, '--wait', '--timeout', '0.05']);
   const json = landed(result);
   assert.deepEqual(json.checks.map(check => [check.state, check.id]), [['passed', 101]]);
   assert.equal(result.keys.filter(key => key === workflows).length, 3, 'read, polled once, then refreshed');
@@ -512,7 +512,7 @@ test('--wait lands when a pending check succeeds in time, and times out otherwis
   const timely = routes();
   timely[key] = [pending, done, done];
   timely[workflows] = [...timely[workflows], timely[workflows][0]];
-  const json = landed(await land(timely, [...LAND, '--wait', '--timeout', '0.5']));
+  const json = landed(await land(timely, [...LAND, '--wait', '--timeout', '0.05']));
   assert.equal(json.checks[0].state, 'passed');
   const late = routes();
   late[key] = [pending, pending];
@@ -934,7 +934,7 @@ test('the refresh re-reads review records and labels, and refuses on what arrive
   waiting[workflows] = [...waiting[workflows], waiting[workflows][0]];
   waiting[`GET ${R}/issues/7/comments?per_page=100`] = [{ pages: [[comment(1, record())]] },
     { pages: [[comment(1, record()), comment(2, record({ Outcome: 'changes-requested', Reviewer: 'second look' }))]] }];
-  let result = await land(waiting, [...LAND, '--wait', '--timeout', '0.5']);
+  let result = await land(waiting, [...LAND, '--wait', '--timeout', '0.05']);
   refused(result, 'REVIEW_MISSING');
   assert.match(result.error.message, /requests changes/);
   // A substantial label added to a routine change before the refresh.

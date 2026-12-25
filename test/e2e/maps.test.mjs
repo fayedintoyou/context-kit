@@ -1485,7 +1485,7 @@ test('rendering a hub map gives the same JSON and Mermaid before and after a cit
   const { cli, mcp, annotate } = await brightdesk(t);
   // Rendering takes no instant, so this crosses a real stale_after, far enough ahead
   // for a slow machine to render first.
-  const staleAt = Math.ceil(Date.now() / 1000) * 1000 + 12000;
+  const staleAt = Math.ceil(Date.now() / 1000) * 1000 + 10000;
   await annotate('policies/escalation', `stale_after: ${new Date(staleAt).toISOString().replace('.000Z', 'Z')}`);
   const render = async () => {
     const outputs = [];
