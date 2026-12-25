@@ -75,7 +75,7 @@ to do first (`gh auth login`, `gh auth setup-git`); check it with `git ls-remote
 ```sh
 npm run agents -- install [--agent claude,codex] [--scope user|project] [--project <dir>]
                           [--name <server>] [--link] [--allow-write] [--force] [--adopt] [--global-mcp]
-                          [--global-rule | --no-global-rule]
+                          [--global-rule | --no-global-rule] [--trust-codex-hook]
 npm run agents -- status
 npm run agents -- uninstall [--agent claude,codex]
 ```
@@ -257,6 +257,15 @@ npm run agents -- uninstall [--agent claude,codex]
   An existing hook that Context Kit didn't write is kept and reported as a
   conflict; add `npm run -s hub -- repos sync` to it yourself, or `--force`.
   Uninstall removes the hooks once no agent items remain.
+- **Settings files** (`settings.json`, `settings.local.json`, `hooks.json`), for the tripwire
+  and the session hook alike, are edited in place: only what an install adds, replaces or
+  removes changes, and every other byte is kept. A file that isn't plain JSON in UTF-8, that lists
+  a key twice where those edits are (`hooks`, its events, or inside those two lists), or whose `PreToolUse` or `SessionStart` list or group has the wrong type
+  is `refused` untouched. Writes are checked like those of MCP config files (above): a symbolic
+  link is written through and kept, a change another program made since the file was read is kept
+  (after four tries, `SETTINGS_CONFLICT` and nothing written), and a previous version is kept
+  beside a user-scope file for an hour. One gap is left, as for MCP config files: a program that
+  replaces the whole file in the instant between the last check and the write loses its change.
 - Claude Code gets the merge tripwire: a `PreToolUse` hook on Bash running the
   core's `bin/merge-guard.mjs`, which denies raw `gh pr merge` and `gh api` PUTs to
   a pull request's merge endpoint and points to `pr land` (see `commands`). User
@@ -308,6 +317,48 @@ npm run agents -- uninstall [--agent claude,codex]
   (`test/manual-checks.md`).
 
 Restart the agent after installing or changing addons.
+
+## The session brief
+
+Claude Code and Codex start every new session (and every `/clear` and compaction) with the
+output of `context-kit session`: at most 6,000 characters naming the workspace's
+repositories with this machine's checkouts, its hubs, projects in your home directory it
+doesn't have, and how to keep both current. It reads files only: no network, no git, and
+nothing is written. Names, paths and remotes are shown as code and described to the agent
+as data; a remote appears only as `host/owner/name`.
+
+- **Projects it doesn't have:** repositories with no remote, unregistered ones whose owner
+  also owns a repository in your own hubs, and folders of the home directory holding
+  `package.json`, `pyproject.toml`, `wrangler.toml`, `wrangler.jsonc`, `Cargo.toml`,
+  `go.mod` or `AGENTS.md` outside git. Hidden folders, links, worktrees, `node_modules`, the
+  home directory's usual folders (Documents, Downloads, Library and the like) and what
+  [`session-ignore.txt`](https://github.com/fayedintoyou/context-kit/blob/main/docs/format.md#session-ignoretxt)
+  names are not looked at, and at most 2,000 folders are.
+- **The hook** (kind `session-hook`): one `SessionStart` entry in the user settings file
+  (`$CLAUDE_CONFIG_DIR/settings.json`) and in `$CODEX_HOME/hooks.json` (default
+  `~/.codex`). Claude Code's runs Node and the core, or the executable, by argument list;
+  Codex's runs the `context-kit` launcher, so it is `skipped` when the launcher couldn't be
+  written. Only the entry Context Kit recorded writing is replaced or removed: one you edited
+  is kept and reported `edited` until `--force`, and a group that also holds a handler of
+  yours is never removed.
+- **Empty groups in `hooks.json`.** Codex trusts a hook by its position in the file, so when
+  hooks follow Context Kit's, removing it leaves `{"hooks": []}` in its place; a later install
+  takes the place again, and nothing is left when it was the last one.
+- **Taking over with `--force`** from another workspace leaves that workspace's entry in Claude
+  Code's settings, so sessions there load both briefs until `agents uninstall` is run in the
+  other workspace.
+- User scope only: `--scope project` reports it `skipped`. Gemini CLI, Copilot CLI and
+  Cursor are `unsupported`; for Antigravity or another tool with no hook, a guidance piece
+  can tell the agent to run `context-kit session`.
+- Its records are in `.state/session-hooks.json`, which an older core never reads: its
+  `status` doesn't show the hook and its `uninstall` leaves it.
+- **Codex runs it only once you trust it.** Install and `status` ask Codex (`codex
+  app-server`, up to 10 seconds) and report `trust`: `trusted`, `untrusted`, `disabled` or
+  `unknown`, with a `remedy`. Trust it with `/hooks` in Codex, or `agents install
+  --trust-codex-hook`, which has Codex trust this one hook and no other. A hook you turned
+  off stays off.
+- A run that fails still exits 0 and tells the session the error's code; run
+  `context-kit session` to see the error.
 
 ## Guidance files
 

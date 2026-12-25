@@ -15,6 +15,7 @@ repos` works anywhere (see `repositories`).
 | `setup <dir>` | | Creates, installs and installs into agents; from the executable, without npm (the release goes into the store) |
 | `setup --from <source> [<dir>]` | | Joins an existing workspace: clones it, installs its pinned core, `agents install`, then `repos setup` (`--clone`); again repairs it |
 | `agents install` / `agents status` / `agents uninstall` | | Manages agent installs and the `context-kit` launcher |
+| `session [--hook]` | | Prints what a session is told when it starts; `--hook` as the session-start hook's JSON (see `addons-and-install`) |
 | `agents guidance [--agent …] [--off] [--force]` | | Writes each tool's file from the workspace's `guidance/` pieces, or removes it (see `addons-and-install`) |
 | `guidance [--tool <tool>] [--system macos\|linux\|windows]` | `get_guidance` | What a tool gets; `get_guidance` takes an optional `tool` over stdio and no argument over HTTP |
 | `addons` | `list_addons` | Available and enabled addons |

@@ -58,7 +58,7 @@ chmod +x context-kit-<os>-<arch>
 With Node.js 22 or newer, `npx` does the same:
 
 ```sh
-npx -y github:fayedintoyou/context-kit#v0.3.0 setup ~/context --addons reflect,review --agent claude,codex
+npx -y github:fayedintoyou/context-kit#v0.3.1 setup ~/context --addons reflect,review --agent claude,codex
 ```
 
 On another machine, `setup --from <workspace-git-url>` joins that workspace instead:
@@ -115,6 +115,13 @@ machine: Markdown pieces in `guidance/`, each naming the tools and systems it is
 `agents guidance` writes what each of Claude Code, Codex and Antigravity gets to a file
 of its own, never editing one you wrote; the pull hook keeps it current; other tools and
 chat apps read it with `get_guidance`. See [Format](docs/format.md#guidance).
+
+Every new session in Claude Code and Codex also starts with a **session brief**: your
+repositories with their paths on this machine, your hubs, projects in your home directory
+the workspace doesn't have yet, and how to keep both current. `agents install` adds the
+session-start hook; Codex runs it once you trust it (`/hooks` in Codex, or
+`agents install --trust-codex-hook`). `context-kit session` prints the same text, and
+[`session-ignore.txt`](docs/format.md#session-ignoretxt) names folders to leave out.
 
 From inside a workspace:
 

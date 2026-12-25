@@ -83,7 +83,7 @@ exercises. Prefer extending an end-to-end test.
 ## Windows
 
 The `windows` job in `.github/workflows/checks.yml` runs the link check and the
-`agents`, `guidance`, `instance`, `repo-context`, `repos` and `workspace` suites natively on `windows-latest`
+`agents`, `guidance`, `instance`, `repo-context`, `repos`, `session` and `workspace` suites natively on `windows-latest`
 with Node 24, and is a required check. Helpers in `test/e2e/support/platform.mjs`
 keep tests portable:
 
@@ -170,6 +170,8 @@ Tests start the kit through `test/e2e/support/core.mjs`, never `bin/*.mjs` direc
   reason:
 
   - `agents`: the six `setup` tests: setup by npm.
+- `session`: *setup --from installs both hooks …*: setup by npm; *when the core moves …*:
+  copies the Node core.
   - `agents`: *an install killed right after a swap …* and *a kill right after a swap
     between --link and copy …*: a Node preload kills the install.
   - `agents`: *a harness writing its config …*, *a writer racing every attempt …* and *a

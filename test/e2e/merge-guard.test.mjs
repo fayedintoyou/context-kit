@@ -152,6 +152,12 @@ const quote = value => `'${value.replaceAll("'", `'\\''`)}'`;
 const entryFor = (core, root) => ({ matcher: 'Bash', hooks: [{ type: 'command', command: core === kit && BINARY
   ? [...installedCommand('merge-guard', { XDG_DATA_HOME: join(dirname(root), 'data') }), '--root', root].map(quote).join(' ')
   : `${quote(process.execPath)} ${quote(join(core, 'bin/merge-guard.mjs'))}` }] });
+// The session hook an install adds beside it, naming the workspace.
+const sessionFor = (core, root) => {
+  const [command, ...args] = core === kit && BINARY
+    ? installedCommand('hub', { XDG_DATA_HOME: join(dirname(root), 'data') }) : [process.execPath, join(core, 'bin/hub.mjs')];
+  return { matcher: 'startup|clear|compact', hooks: [{ type: 'command', command, args: [...args, '--root', root, 'session', '--hook'], timeout: 15 }] };
+};
 const guards = results => results.filter(item => item.kind === 'guard').map(item => [item.agent, item.action]);
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 
@@ -160,14 +166,14 @@ test('user scope writes Claude Code\'s user settings, under CLAUDE_CONFIG_DIR or
   const one = await workspace('one');
   const installed = await one.agents('install', '--agent', 'claude');
   assert.deepEqual(guards(installed.json.results), [['claude', 'installed']]);
-  assert.deepEqual(await json(user), { hooks: { PreToolUse: [entryFor(kit, one.path)] } });
+  assert.deepEqual(await json(user), { hooks: { PreToolUse: [entryFor(kit, one.path)], SessionStart: [sessionFor(kit, one.path)] } });
   const status = await one.agents('status');
   assert.deepEqual(status.json.items.filter(item => item.kind === 'guard').map(item => [item.scope, item.path, item.state]), [['user', user, 'installed']]);
   const two = await workspace('two');
   const result = await exec(kitHub.file, [...kitHub.args, '--root', two.path, 'agents', 'install', '--agent', 'claude'],
     { env: { ...env, CLAUDE_CONFIG_DIR: '', XDG_BIN_HOME: join(env.HOME, 'bin-two') } });
   assert.deepEqual(guards(JSON.parse(result.stdout).results), [['claude', 'installed']]);
-  assert.deepEqual(await json(join(env.HOME, '.claude/settings.json')), { hooks: { PreToolUse: [entryFor(kit, two.path)] } });
+  assert.deepEqual(await json(join(env.HOME, '.claude/settings.json')), { hooks: { PreToolUse: [entryFor(kit, two.path)], SessionStart: [sessionFor(kit, two.path)] } });
 });
 
 // spec: agent-installation / Scoped to the project
@@ -227,7 +233,9 @@ test('malformed settings are refused untouched, and an edited entry is kept and 
   assert.deepEqual((await one.agents('status')).json.items.filter(item => item.kind === 'guard').map(item => item.state), ['edited']);
   const kept = (await one.agents('uninstall', '--agent', 'claude')).json.results.find(item => item.kind === 'guard');
   assert.deepEqual([kept.action, kept.state], ['kept', 'edited']);
-  assert.equal(await readFile(user, 'utf8'), edited);
+  // Uninstall takes the session hook it added; the edited tripwire is as the person left it.
+  const { SessionStart, ...rest } = settings.hooks;
+  assert.equal(await readFile(user, 'utf8'), JSON.stringify({ ...settings, hooks: rest }, null, 2) + '\n');
   // An edit that drops the path can't be told from a foreign hook: missing, and left alone.
   settings.hooks.PreToolUse[0].hooks[0].command = 'node /somewhere/else.mjs';
   await writeFile(user, JSON.stringify(settings, null, 2) + '\n');
@@ -393,6 +401,7 @@ test('workspaces run from the same core share one guard entry', nodeOnly('the ex
   assert.deepEqual(guards((await two.agents('install', '--agent', 'claude')).json.results), [['claude', 'unchanged']]);
   assert.deepEqual((await json(user)).hooks.PreToolUse, [entryFor(kit, one.path)]);
   assert.deepEqual(guards((await one.agents('uninstall', '--agent', 'claude')).json.results), [['claude', 'removed']]);
-  assert.equal(await exists(user), false, 'the shared entry is gone with the file the install created');
+  // Each workspace has its own session hook, so the file stays with the other's alone.
+  assert.deepEqual(await json(user), { hooks: { SessionStart: [sessionFor(kit, two.path)] } }, 'the shared entry is gone');
   assert.deepEqual((await two.agents('status')).json.items.filter(item => item.kind === 'guard').map(item => item.state), ['missing']);
 });
