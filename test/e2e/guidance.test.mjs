@@ -289,6 +289,25 @@ fs.link = async (from, to) => late ? refuse() : link(from, to);`;
     await guide('--agent', 'codex', '--force');
   }
   assert.deepEqual((await readdir(dirname(files.codex))).filter(name => !name.includes('-kept-')), ['AGENTS.md']);
+  // While the edit can't be recovered (a linked directory, a refused write) the record waits, and off stays off.
+  await piece('10-all', [], 'Write twice.');
+  assert.equal((await preloaded(machine, stuck, ['agents', 'guidance', '--agent', 'codex'])).results[0].action, 'failed');
+  const codex = dirname(files.codex);
+  if (!WINDOWS) {
+    await rename(codex, `${codex}-real`);
+    await symlink(`${codex}-real`, codex);
+    assert.deepEqual(outcome((await guide('--agent', 'codex')).codex), ['failed', 'SYMLINKED_PATH']);
+    await rm(codex);
+    await rename(`${codex}-real`, codex);
+  }
+  const refused = `fs.link = async () => { throw Object.assign(new Error('refused'), { code: 'EACCES' }); };`;
+  assert.deepEqual(outcome((await preloaded(machine, refused, ['agents', 'guidance', '--agent', 'codex', '--off'])).results[0]), ['kept', 'NOT_WRITABLE']);
+  await piece('10-all', [], 'Write thrice.');
+  const [recovered, ...rest] = (await run('repos', 'sync')).json.results.filter(item => item.kind === 'guidance');
+  assert.equal(await read(recovered.kept), 'Write once.\nstuck\n');
+  assert.deepEqual(rest, []);
+  assert.equal(await read(files.codex), 'Write twice.\n');
+  assert.equal((await guide('--agent', 'codex', '--off')).codex.action, 'removed');
 });
 
 // spec: tool-guidance / Interrupted write
