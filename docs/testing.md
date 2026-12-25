@@ -36,6 +36,12 @@ running a test, and fails when the shards hold different tests, a shard is empty
 in `.github/workflows/checks.yml` lacks one of its shards. Shard 1 runs it in CI. Shards need
 Node 22.15 or later (`module.registerHooks`); `npm test` is unchanged.
 
+## Main after a merge
+
+A push to main whose files a pull request's passed `checks` run already tested doesn't run the suites again
+(`tested` in `checks.yml`): it runs only the link check, which reads main's new history. The weekly run and a
+manual run (`gh workflow run checks.yml`) always test everything.
+
 ## End-to-end first
 
 Tests in `test/e2e/` drive the real interfaces: CLI subprocesses, an MCP SDK
