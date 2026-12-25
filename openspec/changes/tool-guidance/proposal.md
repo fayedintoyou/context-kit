@@ -15,8 +15,7 @@ tool.
   systems it is for. Pieces reach tools on the person's machines unless they say otherwise,
   and a remote chat app only when they name `chat`.
 - `agents guidance` turns on writing the composed text to a file of Context Kit's own where
-  each tool reads personal instructions: Claude Code, Codex, Gemini CLI, Antigravity and
-  Copilot CLI. It never edits a file someone else wrote.
+  each tool reads personal instructions: Claude Code, Codex and Antigravity. It never edits a file someone else wrote.
 - The pull hook, which today refreshes only generated skills, refreshes these files too.
 - `get_guidance` serves it over MCP: over HTTP always the `chat` text, over stdio the text for
   the tool that connected. Over HTTP the server's `instructions` hold the `chat` text as well.

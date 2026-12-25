@@ -17,16 +17,20 @@ A workspace MAY hold Markdown pieces in `guidance/`, each optionally naming tool
 `agents guidance` SHALL write a tool's text to a file wholly its own where that tool reads personal instructions, only when the path is free or holds what Context Kit wrote. Any other content and symbolic links SHALL be left untouched and reported. Tools with no such file SHALL be `unsupported`.
 
 #### Scenario: Each tool its own file
-- **WHEN** guidance is turned on for Claude Code, Codex, Gemini CLI, Antigravity, Copilot CLI and Cursor
-- **THEN** each of the first five has a file with its own text in the place its documentation names, and Cursor is `unsupported`
+- **WHEN** guidance is turned on for Claude Code, Codex, Antigravity and Cursor
+- **THEN** each of the first three has a file with its own text in the place its documentation names, and Cursor is `unsupported`
 
 #### Scenario: Someone else's file
-- **WHEN** `AGENTS.md` exists with a person's text, or is a symbolic link
+- **WHEN** `AGENTS.md` exists with a person's text, or with exactly the guidance text, or is a symbolic link
 - **THEN** it is `conflict`, unchanged, and the message says how to migrate
 
 #### Scenario: Edited since
 - **WHEN** a guidance file was edited and is refreshed, and then with `--force`
 - **THEN** it is kept as `edited`, and then replaced with the edited copy saved beside it
+
+#### Scenario: Interrupted write
+- **WHEN** a write is killed between placing the file and recording it, and guidance is turned on again
+- **THEN** the file is recognized as Context Kit's and holds the current text
 
 #### Scenario: A second workspace
 - **WHEN** a workspace that doesn't own this machine's launcher turns guidance on
@@ -49,6 +53,10 @@ Sync after a pull SHALL refresh the files of tools that are on and remove a file
 #### Scenario: A remote client
 - **WHEN** clients named `claude-ai` and `codex-mcp-client` connect over HTTP
 - **THEN** both get the `chat` text from `get_guidance` and in `instructions`, and none of the local pieces
+
+#### Scenario: Nothing local leaks
+- **WHEN** a local piece is invalid, or a `chat` piece is, and a remote client connects, validates and asks for guidance
+- **THEN** no answer names a local piece or path, and the session still starts
 
 #### Scenario: A local client
 - **WHEN** clients named `codex-mcp-client` and `something-else` connect over stdio, and a piece is then edited
