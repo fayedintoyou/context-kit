@@ -75,7 +75,7 @@ to do first (`gh auth login`, `gh auth setup-git`); check it with `git ls-remote
 ```sh
 npm run agents -- install [--agent claude,codex] [--scope user|project] [--project <dir>]
                           [--name <server>] [--link] [--allow-write] [--force] [--adopt] [--global-mcp]
-                          [--global-rule | --no-global-rule]
+                          [--global-rule | --no-global-rule] [--trust-codex-hook]
 npm run agents -- status
 npm run agents -- uninstall [--agent claude,codex]
 ```
@@ -308,6 +308,43 @@ npm run agents -- uninstall [--agent claude,codex]
   (`test/manual-checks.md`).
 
 Restart the agent after installing or changing addons.
+
+## The session brief
+
+Claude Code and Codex start every new session (and every `/clear` and compaction) with the
+output of `context-kit session`: at most 6,000 characters naming the workspace's
+repositories with this machine's checkouts, its hubs, projects in your home directory it
+doesn't have, and how to keep both current. It reads files only: no network, no git, and
+nothing is written. Names, paths and remotes are shown as code and described to the agent
+as data; a remote appears only as `host/owner/name`.
+
+- **Projects it doesn't have:** repositories with no remote, unregistered ones whose owner
+  also owns a repository in your own hubs, and folders of the home directory holding
+  `package.json`, `pyproject.toml`, `wrangler.toml`, `wrangler.jsonc`, `Cargo.toml`,
+  `go.mod` or `AGENTS.md` outside git. Hidden folders, links, worktrees, `node_modules`, the
+  home directory's usual folders (Documents, Downloads, Library and the like) and what
+  [`session-ignore.txt`](https://github.com/fayedintoyou/context-kit/blob/main/docs/format.md#session-ignoretxt)
+  names are not looked at, and at most 2,000 folders are.
+- **The hook** (kind `session-hook`): one `SessionStart` entry in the user settings file
+  (`$CLAUDE_CONFIG_DIR/settings.json`) and in `$CODEX_HOME/hooks.json` (default
+  `~/.codex`). Claude Code's runs Node and the core, or the executable, by argument list;
+  Codex's runs the `context-kit` launcher, so it is `skipped` when the launcher couldn't be
+  written. Every other hook and setting is kept. An entry you edited is kept and reported
+  `edited` until `--force`; a group that also holds a handler of yours is never removed. A
+  file that isn't plain JSON with lists for `PreToolUse` and `SessionStart` is `refused`
+  untouched. A linked `hooks.json` is written through the link.
+- User scope only: `--scope project` reports it `skipped`. Gemini CLI, Copilot CLI and
+  Cursor are `unsupported`; for Antigravity or another tool with no hook, a guidance piece
+  can tell the agent to run `context-kit session`.
+- Its records are in `.state/session-hooks.json`, which an older core never reads: its
+  `status` doesn't show the hook and its `uninstall` leaves it.
+- **Codex runs it only once you trust it.** Install and `status` ask Codex (`codex
+  app-server`, up to 10 seconds) and report `trust`: `trusted`, `untrusted`, `disabled` or
+  `unknown`, with a `remedy`. Trust it with `/hooks` in Codex, or `agents install
+  --trust-codex-hook`, which has Codex trust this one hook and no other. A hook you turned
+  off stays off.
+- A run that fails still exits 0 and tells the session the error's code; run
+  `context-kit session` to see the error.
 
 ## Guidance files
 

@@ -203,6 +203,23 @@ no template language: name hub documents as people do (`~/context/hubs/…`, or 
 reference in a `chat` piece). Only `.md` files directly in `guidance/` are pieces, dot
 files aside; a symbolic link is refused, and one tool's text is at most 12,000 characters.
 
+## session-ignore.txt
+
+The session brief (`context-kit session`) names folders of your home directory that look like
+projects the workspace doesn't have: the home directory's folders, and one level further for
+repositories. `session-ignore.txt` at the workspace's root leaves folders out, so the choice
+reaches every machine:
+
+```
+# one path from the home directory per line, with /
+scratch
+forks/*
+```
+
+A trailing `*` matches a prefix, `#` starts a comment line, and a line of only `*` turns the
+search off. An absolute path or `..` is `INVALID_CONFIG` in `validate`, and the brief then
+leaves the search out and says so.
+
 ## Checking
 
 `validate` requires every hub to be a conformant bundle and reports each

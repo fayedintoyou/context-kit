@@ -61,6 +61,12 @@
 - **my-repos misses a repository after a pull**: the workspace wasn't a git
   checkout when you installed, or a hook you wrote was kept. Check `agents status`,
   run `agents install` again, and `repos sync`.
+- **A session starts without the brief**: in Codex, `agents status` shows the
+  `session-hook` item's `trust`; if it isn't `trusted`, use `/hooks` there or `agents
+  install --trust-codex-hook`. A resumed session keeps what it had; the brief comes at its
+  next compaction.
+- **A session says the brief failed**: run `context-kit session` to see the error.
+- **The brief lists a folder that isn't your project**: add it to `session-ignore.txt`.
 - **Claude Code rejects a server name**: some names are reserved; pass `--name`.
 - **Moved or renamed the workspace**: `agents status` shows `moved` items; run
   `agents install` once from the new location.
