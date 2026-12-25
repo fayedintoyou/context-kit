@@ -18,7 +18,7 @@
 - **THEN** the brief stays within its limit, keeps those checked out here first and says how many it left out
 
 ### Requirement: Unknown projects
-The brief SHALL list folders of the home directory that look like the person's projects and aren't registered: repositories with no remote, repositories whose upstream's owner also owns a registered one, and project folders outside git. It SHALL leave out other people's clones, linked worktrees, second clones, symbolic links and the folders `session.ignore` in `context-kit.json` names.
+The brief SHALL list folders of the home directory that look like the person's projects and aren't registered: repositories with no remote, repositories whose upstream's owner also owns a registered one, and project folders outside git. It SHALL leave out other people's clones, linked worktrees, second clones, symbolic links and the folders the workspace's `session-ignore.txt` names.
 
 #### Scenario: A project nobody registered
 - **WHEN** the home directory holds an unregistered repository of a known owner, one with no remote and a project folder outside git
@@ -29,7 +29,7 @@ The brief SHALL list folders of the home directory that look like the person's p
 - **THEN** none of them is listed
 
 #### Scenario: An ignore list that can't be used
-- **WHEN** `session.ignore` holds an absolute path or `..`
+- **WHEN** `session-ignore.txt` holds an absolute path or `..`
 - **THEN** `validate` refuses with `INVALID_CONFIG`
 
 ### Requirement: The session hook

@@ -31,9 +31,10 @@ the usual folders of a home directory (Library, Documents, Downloads, AppData an
 Git's config is read as a file, not by running git once per folder. The brief takes under a second for a home
 directory of 200 folders. At most 12 are listed, then a count.
 
-`context-kit.json` gains optional `session: { "ignore": ["echo", "actions-runner*"] }`: paths from the home
-directory with `/`, a trailing `*` matching a prefix. Absolute paths and `..` are `INVALID_CONFIG`. An older core
-refuses unknown fields if it does so today; if so the release notes say to upgrade every machine first.
+`session-ignore.txt` at the workspace's root names the folders to leave out: one path from the home directory per
+line with `/`, a trailing `*` matching a prefix, `#` for comments. Absolute paths and `..` are `INVALID_CONFIG`. It is
+not a field of `context-kit.json`, because older cores refuse a workspace whose config has a field they don't know,
+and one machine's upgrade must not break the others. An older core never reads this file.
 
 ## The hook
 
@@ -43,7 +44,9 @@ refuses unknown fields if it does so today; if so the release notes say to upgra
 | Codex | `$CODEX_HOME` or `~/.codex`, `hooks.json` | the same shape, with `commandWindows` |
 
 Not `resume`: the text is still in that conversation. Timeout 15 seconds. The command is built as the tripwire's
-is: this machine's Node and core, or the stored executable, by absolute path, with `--root`. User scope only; with
+is: this machine's Node and core, or the stored executable, by absolute path, with `--root`. Claude Code's entry uses
+the exec form (`command` and `args`), since on Windows without Git Bash a shell command runs in PowerShell, where a
+quoted path is only a string. Codex's has `command` for a POSIX shell and `commandWindows`. User scope only; with
 `--scope project` it is `skipped`, since the brief is about the person, not a project.
 
 The tripwire's code for reading, merging, owning, updating and removing one entry is made generic over the event,

@@ -19,7 +19,7 @@ a session start with its context has to arrive with Context Kit, on each machine
   Windows, as it adds the merge tripwire today. `setup`, which runs install, brings it to a new machine.
 - Codex runs a hook only once it is trusted. Install says so, and `--trust-codex-hook` records that trust
   through Codex's own interface.
-- `context-kit.json` may list folders the brief should not call unknown, so the choice travels too.
+- `session-ignore.txt` in the workspace lists folders the brief should not call unknown, so the choice travels too.
 - Tools without such a hook are told to run `context-kit session` by a guidance piece the person writes.
 
 ## Capabilities
@@ -35,5 +35,5 @@ None. The hook is a separate item in the install records, beside the tripwire.
 ## Impact
 
 - **Code:** new `lib/session.mjs`; the hook in `lib/install.mjs` (install, status, uninstall), sharing the
-  tripwire's settings code; `lib/addons.mjs` for the new config field; `bin/hub.mjs`; help topics.
+  tripwire's settings code; `bin/hub.mjs`; help topics.
 - **Release:** 0.3.1. Machines on the executable need it, then `agents install` once.

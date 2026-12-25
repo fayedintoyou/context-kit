@@ -1,6 +1,6 @@
 # Tasks
 
-- [ ] 1. `lib/session.mjs`, the `session` command and `session.ignore` in `context-kit.json`.
+- [ ] 1. `lib/session.mjs`, the `session` command and `session-ignore.txt`.
 - [ ] 2. The tripwire's settings code made generic; the session hook for Claude Code and Codex in install, status and uninstall.
 - [ ] 3. `--trust-codex-hook`, remembered, and the `untrusted` report.
 - [ ] 4. README, `SETUP.md`, `docs/format.md`, the `addons-and-install`, `commands` and `troubleshooting` topics, release notes.
