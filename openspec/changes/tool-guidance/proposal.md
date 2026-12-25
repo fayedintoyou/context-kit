@@ -14,8 +14,9 @@ tool.
 - A workspace keeps **guidance**: Markdown pieces in `guidance/`, each saying which tools and
   systems it is for. One composition function renders them for one tool on one system.
 - `agents install` writes the result where each tool reads a person's own instructions:
-  Claude Code, Codex, Gemini CLI (whose file Antigravity shares) and Copilot CLI. Pulls
-  already run it, so an edit reaches every machine.
+  Claude Code, Codex, Gemini CLI (whose file Antigravity shares) and Copilot CLI. The pull
+  hook, which today refreshes only the generated skills, refreshes installed guidance too, so
+  an edit reaches every machine.
 - The MCP server gives a client the guidance for that client, told by the name it declares:
   through `instructions` when it connects, and through a `get_guidance` tool.
 - `guidance/shell.sh`, when present, is loaded into the shells Claude Code starts.
