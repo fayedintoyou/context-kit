@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: tree
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -35,7 +36,8 @@ jobs:
           echo "$tree" > tree.txt
           echo "sha=$tree" >> "$GITHUB_OUTPUT"
       # A courtesy to main: without it, main tests everything. A run started again replaces its own.
-      - uses: actions/upload-artifact@v4
+      - if: steps.tree.outputs.sha
+        uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
           name: tested-${{ steps.tree.outputs.sha }}
@@ -115,11 +117,11 @@ jobs:
       - run: node scripts/run-shard.mjs ${{ matrix.shard }}
       # Once per Node version: the shards between them hold every test exactly once, and
       # the checks that are not tests.
-      - if: matrix.shard == '1/6'
+      - if: startsWith(matrix.shard, '1/')
         run: node scripts/run-shard.mjs --check 6
-      - if: matrix.shard == '1/6'
+      - if: startsWith(matrix.shard, '1/')
         run: node bin/hub.mjs validate
-      - if: matrix.shard == '1/6'
+      - if: startsWith(matrix.shard, '1/')
         run: npx --no-install openspec validate --all --strict --no-interactive
 
   structural:
