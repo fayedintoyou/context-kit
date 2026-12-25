@@ -4,8 +4,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WINDOWS, basics, fakeCli, nodeInto, npm, posixShell, searchPath, writable } from './support/platform.mjs';
 import { kitHub, nodeOnly } from './support/core.mjs';
 
@@ -236,6 +236,9 @@ test('a known owner\'s unregistered clone, a repository with no remote and a fol
   await m.checkout(join(m.home, 'local only'));
   await mkdir(join(m.home, 'site'));
   await put(join(m.home, 'site/package.json'), '{}');
+  // One folder with more inside than the search visits doesn't hide the projects beside it.
+  await mkdir(join(m.home, 'archive'));
+  await Promise.all(Array.from({ length: 2100 }, (_, n) => mkdir(join(m.home, 'archive', `old-${n}`))));
   const text = await m.brief();
   assert.match(text, /- `~\/code\/nested`: not registered: `github\.com\/me\/nested`/);
   assert.match(text, /- `~\/fresh`: not registered: `github\.com\/me\/fresh`/);
@@ -267,7 +270,8 @@ test('other owners\' clones, worktrees, second clones, links, unplain configs an
     await mkdir(join(m.home, folder));
     await put(join(m.home, folder, 'package.json'), '{}');
   }
-  await put(join(m.workspace, 'session-ignore.txt'), '# mine\nscratch\ntmp-*\n');
+  for (const folder of ['forks/one', 'kept/two']) await m.checkout(join(m.home, ...folder.split('/')));
+  await put(join(m.workspace, 'session-ignore.txt'), '# mine\nscratch\ntmp-*\n./forks/*\n./kept//two/\n');
   await m.checkout(join(m.home, 'control'));
   const section = (await m.brief()).split('## Not in this workspace yet')[1].split('## Keep it current')[0];
   assert.deepEqual(section.split('\n').filter(line => line.startsWith('- ')), ['- `~/control`: no remote found']);
@@ -329,24 +333,127 @@ test('setup --from installs both hooks, and each run as its tool runs it prints 
 
 const mine = command => ({ type: 'command', command });
 // spec: session-brief / Beside other hooks
-test('a person\'s own hooks are kept in place through two installs and an uninstall', async t => {
+test('a person\'s own hooks, every other byte and their places survive installs and uninstalls', async t => {
   const m = await machine(t);
-  const settings = { model: 'opus', hooks: { SessionStart: [{ matcher: 'startup', hooks: [mine('a'), mine('b')] }, { hooks: [mine('context-kit session')] }],
-    PreToolUse: [{ matcher: 'Bash', hooks: [mine('audit')] }], Stop: [] }, env: { A: '1' } };
+  // Written by hand: a number JSON.parse rounds, a key listed twice outside hooks, lists on one line.
+  const settings = `{
+    "model": "opus",  "big": 9007199254740993, "env": {"A": "1", "A": "2"},
+    "hooks": {
+      "SessionStart": [ {"matcher": "startup", "hooks": [${JSON.stringify(mine('a'))}, ${JSON.stringify(mine('b'))}]}, {"hooks": [${JSON.stringify(mine('context-kit session'))}]} ],
+      "PreToolUse": [{"matcher": "Bash", "hooks": [${JSON.stringify(mine('audit'))}]}],
+      "Stop": []
+    }
+}
+`;
   const hooks = { description: 'mine', hooks: { Stop: [{ hooks: [mine('stop')] }], SessionStart: [{ hooks: [mine('mine --hook')] }] } };
-  for (const [file, value] of [[m.settings, settings], [m.hooks, hooks]]) {
-    await mkdir(dirname(file), { recursive: true });
-    await put(file, value);
+  await mkdir(dirname(m.settings), { recursive: true });
+  await mkdir(dirname(m.hooks), { recursive: true });
+  // Claude Code's settings are a link into a dotfiles folder (a file link needs a privilege on Windows).
+  const real = WINDOWS ? m.settings : join(m.base, 'dotfiles', 'settings.json');
+  if (!WINDOWS) {
+    await mkdir(dirname(real));
+    await symlink(real, m.settings);
   }
-  const before = [await read(m.settings), await read(m.hooks)];
+  await put(real, settings);
+  await put(m.hooks, hooks);
+  const before = [settings, await read(m.hooks)];
+  const linked = async () => assert.equal((await lstat(m.settings)).isSymbolicLink(), !WINDOWS, 'the link stays a link');
   assert.deepEqual(byAgent(await m.agents('install')), { claude: 'installed', codex: 'installed' });
-  assert.deepEqual((await json(m.settings)).hooks.SessionStart.slice(0, 2), settings.hooks.SessionStart);
+  await linked();
+  const installed = await read(real);
+  assert.ok(installed.includes('"big": 9007199254740993, "env": {"A": "1", "A": "2"}'), installed);
+  assert.deepEqual(JSON.parse(installed).hooks.SessionStart.slice(0, 2), JSON.parse(settings).hooks.SessionStart);
   assert.deepEqual((await json(m.hooks)).hooks.SessionStart[0], hooks.hooks.SessionStart[0]);
-  const written = [await read(m.settings), await read(m.hooks)];
+  const written = [installed, await read(m.hooks)];
   assert.deepEqual(byAgent(await m.agents('install')), { claude: 'unchanged', codex: 'unchanged' });
-  assert.deepEqual([await read(m.settings), await read(m.hooks)], written);
+  assert.deepEqual([await read(real), await read(m.hooks)], written);
   await m.agents('uninstall');
-  assert.deepEqual([await read(m.settings), await read(m.hooks)], before);
+  assert.deepEqual([await read(real), await read(m.hooks)], before);
+  await linked();
+
+  // Codex keys trust to a group's position: one added after Context Kit's keeps its place.
+  const groups = async () => (await json(m.hooks)).hooks.SessionStart;
+  const arrange = list => put(m.hooks, { ...hooks, hooks: { ...hooks.hooks, SessionStart: list } });
+  await m.agents('install', '--agent', 'codex');
+  const [first, ours] = await groups();
+  const later = { hooks: [mine('later')] };
+  await arrange([first, ours, later]);
+  await m.agents('uninstall', '--agent', 'codex');
+  assert.deepEqual(await groups(), [first, { hooks: [] }, later]);
+  // Its own place again, not the end.
+  await m.agents('install', '--agent', 'codex');
+  assert.deepEqual(await groups(), [first, ours, later]);
+  // A second copy goes without moving what follows it.
+  await arrange([first, ours, ours, later]);
+  await m.agents('install', '--agent', 'codex');
+  assert.deepEqual(await groups(), [first, ours, { hooks: [] }, later]);
+  // With nothing after them, no place is left behind.
+  await arrange([first, ours, { hooks: [] }]);
+  await m.agents('uninstall', '--agent', 'codex');
+  assert.equal(await read(m.hooks), before[1]);
+});
+
+// Writes `harness` into a settings file as another program would: right after the hook records are
+// saved, or just before each of Context Kit's checks of a file it is about to replace.
+const otherWriter = `import fs from 'node:fs/promises';
+import sync from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const { RACE_AT: at, RACE_FILE: file, RACE_REPEAT: repeat } = process.env;
+let writes = 0;
+const write = path => {
+  if (writes && !repeat) return;
+  writes++;
+  const text = sync.readFileSync(path, 'utf8').replace('{', '{"harness' + writes + '": true,');
+  sync.writeFileSync(path + '.other', text);
+  sync.renameSync(path + '.other', path);
+};
+const { link, rename } = fs;
+fs.link = async (from, to) => { if (at === 'check' && /-p[0-9a-f]{16}$/.test(String(to)) && String(from).endsWith(file)) write(String(from)); return link(from, to); };
+fs.rename = async (from, to) => { await rename(from, to); if (at === 'record' && String(to).endsWith('session-hooks.json')) write(process.env.RACE_PATH); };
+syncBuiltinESMExports();
+`;
+
+// spec: session-brief / Beside other hooks
+test('another program writing a hook file during install or uninstall keeps its change', nodeOnly('a Node preload writes meanwhile'), async t => {
+  const m = await machine(t);
+  const preload = join(m.base, 'other-writer.mjs');
+  await put(preload, otherWriter);
+  await mkdir(dirname(m.settings), { recursive: true });
+  await mkdir(dirname(m.hooks), { recursive: true });
+  await put(m.settings, { model: 'opus' });
+  await put(m.hooks, { description: 'mine' });
+  const race = async (args, at, path, extra = {}) => {
+    const result = await m.run(['--root', m.workspace, 'agents', ...args],
+      { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, RACE_AT: at, RACE_FILE: basename(path), RACE_PATH: path, ...extra });
+    assert.equal(result.code, 0, JSON.stringify(result.error));
+    return result.json;
+  };
+  const kept = async (file, entries, label) => {
+    const value = await json(file);
+    assert.equal(value.harness1, true, label);
+    assert.equal((value.hooks?.SessionStart ?? []).length, entries, label);
+  };
+  // Between the record and the write, and between the read and the swap.
+  for (const [at, path] of [['record', m.settings], ['check', m.settings], ['check', m.hooks]]) {
+    await put(m.settings, { model: 'opus' });
+    await put(m.hooks, { description: 'mine' });
+    await race(['install'], at, path);
+    await kept(path, 1, `install, ${at} ${basename(path)}`);
+    // Uninstall records nothing before it writes, so it is raced at its check.
+    if (at === 'check') {
+      await put(path, { ...await json(path), harness1: undefined });
+      await race(['uninstall'], at, path);
+      await kept(path, 0, `uninstall, ${at} ${basename(path)}`);
+    } else await m.agents('uninstall');
+  }
+  // A writer that gets in first every time: nothing is written, and the file is left to it.
+  await put(m.settings, { model: 'opus' });
+  const refused = await race(['install', '--agent', 'claude'], 'check', m.settings, { RACE_REPEAT: '1' });
+  for (const kind of ['guard', 'session-hook']) {
+    const item = refused.results.find(result => result.kind === kind);
+    assert.deepEqual([item.action, item.code], ['failed', 'SETTINGS_CONFLICT'], kind);
+  }
+  assert.equal((await json(m.settings)).hooks, undefined);
 });
 
 // spec: session-brief / Files the install created
@@ -381,7 +488,11 @@ test('a malformed hook file is refused untouched, and an edited entry is kept un
   const m = await machine(t);
   await mkdir(dirname(m.settings), { recursive: true });
   await mkdir(dirname(m.hooks), { recursive: true });
-  for (const [bad, file] of [['{"hooks": {"SessionStart": {}}}', m.settings], ['{oops', m.hooks], ['{"hooks": {"PreToolUse": "x"}}', m.hooks]]) {
+  for (const [bad, file] of [['{"hooks": {"SessionStart": {}}}', m.settings], ['{oops', m.hooks], ['{"hooks": {"PreToolUse": "x"}}', m.hooks],
+    // Listed twice, only the last would be kept; a group that isn't a list of hooks.
+    ['{"hooks": {"SessionStart": [{"hooks": []}], "SessionStart": []}}', m.settings], ['{"hooks": {}, "hooks": {}}', m.hooks],
+    ['{"hooks": {"PreToolUse": [{"matcher": "a", "matcher": "b", "hooks": []}]}}', m.settings],
+    ['{"hooks": {"SessionStart": [{"hooks": "mine"}]}}', m.hooks], ['{"hooks": {"SessionStart": ["mine"]}}', m.settings]]) {
     await put(file, bad);
     const results = await m.agents('install');
     const agent = file === m.settings ? 'claude' : 'codex';
@@ -391,23 +502,46 @@ test('a malformed hook file is refused untouched, and an edited entry is kept un
     await rm(file);
   }
   await m.agents('install');
-  const edit = async (file, change) => {
+  const change = async (file, how) => {
     const value = await json(file);
-    change(value.hooks.SessionStart[0]);
+    how(value.hooks.SessionStart);
     await put(file, value);
     return read(file);
   };
-  const claude = await edit(m.settings, group => { group.hooks[0].timeout = 60; });
-  // A handler of the person's in Context Kit's group: the group is no longer ours to remove.
-  const codex = await edit(m.hooks, group => { group.hooks.push(mine('theirs')); });
-  assert.deepEqual(byAgent(await m.agents('install')), { claude: 'edited', codex: 'edited' });
-  assert.deepEqual(statusOf(await m.agents('status')), { claude: 'edited', codex: 'edited' });
-  await m.agents('uninstall');
-  assert.equal(await read(m.hooks), codex);
+  const later = { hooks: [mine('later')] };
+  // Another program to run it by: the shape is still Context Kit's, but it isn't what was written.
+  const claude = await change(m.settings, ([group]) => { group.hooks[0].command = '/opt/my-node'; });
+  let codex = await change(m.hooks, groups => { groups[0].hooks[0].commandWindows = 'my-wrapper context-kit.cmd session --hook'; groups.push(later); });
+  const kept = async () => {
+    assert.deepEqual(byAgent(await m.agents('install')), { claude: 'edited', codex: 'edited' });
+    assert.deepEqual(statusOf(await m.agents('status')), { claude: 'edited', codex: 'edited' });
+    await m.agents('uninstall');
+    assert.equal(await read(m.hooks), codex);
+  };
+  await kept();
   assert.deepEqual((await json(m.settings)).hooks.SessionStart, JSON.parse(claude).hooks.SessionStart);
   assert.deepEqual(byAgent(await m.agents('install', '--force')), { claude: 'updated', codex: 'updated' });
+  assert.notEqual((await ours(m.settings))[0].hooks[0].command, '/opt/my-node');
+  // Replaced where it was: the group after it has not moved.
+  const [replaced, after] = (await json(m.hooks)).hooks.SessionStart;
+  assert.deepEqual([replaced.hooks[0].commandWindows === 'my-wrapper context-kit.cmd session --hook', after], [false, later]);
+  // A run stopped between its record and its write left what it was writing: that is ours too.
+  const records = join(m.workspace, '.state', 'session-hooks.json');
+  await change(m.settings, ([group]) => { group.hooks[0].timeout = 99; });
+  const state = await json(records);
+  const item = state.items.find(record => record.agent === 'claude');
+  item.pending = (await ours(m.settings))[0];
+  await put(records, state);
+  assert.equal(byAgent(await m.agents('install')).claude, 'updated');
   assert.deepEqual((await ours(m.settings)).map(group => group.hooks[0].timeout), [15]);
-  const [theirs, added] = (await json(m.hooks)).hooks.SessionStart;
+  // A handler of the person's in Context Kit's group: the group is no longer ours to remove.
+  const edited = await change(m.settings, ([group]) => { group.hooks[0].timeout = 60; });
+  codex = await change(m.hooks, ([group]) => { group.hooks.push(mine('theirs')); });
+  await kept();
+  assert.deepEqual((await json(m.settings)).hooks.SessionStart, JSON.parse(edited).hooks.SessionStart);
+  assert.deepEqual(byAgent(await m.agents('install', '--force')), { claude: 'updated', codex: 'updated' });
+  assert.deepEqual((await ours(m.settings)).map(group => group.hooks[0].timeout), [15]);
+  const [theirs, , added] = (await json(m.hooks)).hooks.SessionStart;
   assert.deepEqual(theirs, JSON.parse(codex).hooks.SessionStart[0]);
   assert.equal(added.hooks.length, 1);
 });
