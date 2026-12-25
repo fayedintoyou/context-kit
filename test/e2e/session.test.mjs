@@ -143,8 +143,10 @@ async function runEntry(m, agent) {
     : WINDOWS ? [join(m.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       ['-NoProfile', '-Command', `${handler.commandWindows}\nif ($?) { exit 0 }\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\nexit 1`]]
       : [posixShell, ['-c', handler.command]];
-  const { stdout } = await exec(file, args, { env: m.env, cwd: m.base });
-  return contextOf(stdout);
+  // Both tools write the event to the hook's input and close it.
+  const running = exec(file, args, { env: m.env, cwd: m.base });
+  running.child.stdin.end(JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: m.base }));
+  return contextOf((await running).stdout);
 }
 // Every file under a directory with its size and modification time.
 async function snapshot(directory) {
