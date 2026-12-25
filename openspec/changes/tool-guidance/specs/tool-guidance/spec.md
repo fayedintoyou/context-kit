@@ -1,5 +1,8 @@
 # tool-guidance
 
+## Purpose
+Guidance lets a person keep how they want agents to work in their workspace once, and gives each tool on each system, and a remote chat app, the text meant for it without editing a file the person wrote.
+
 ## ADDED Requirements
 
 ### Requirement: Guidance pieces

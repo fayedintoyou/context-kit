@@ -181,6 +181,28 @@ fields are rejected so accidental assumptions do not look supported.
 Skills follow the Agent Skills format, which does not allow an OKF `type`, so keep
 `SKILL.md` files outside hub directories.
 
+## Guidance
+
+`guidance/<name>.md` in the workspace holds how you want agents to work, in pieces
+composed in file-name order. Front matter is optional and closed:
+
+```markdown
+---
+tools: [claude, codex]   # default: every local tool, never chat
+systems: [macos]         # default: every system
+---
+
+Run only the tests that cover what you changed.
+```
+
+Local tools are `claude`, `codex`, `gemini`, `antigravity`, `copilot` and `cursor`.
+`chat` is a remote app with no shell or files: a piece reaches it only by naming it, and
+such a piece may not hold the workspace's path or your home directory. `systems`
+(`macos`, `linux`, `windows`) narrows local tools only; a chat app runs on none. There is
+no template language: name hub documents as people do (`~/context/hubs/…`, or a concept
+reference in a `chat` piece). Only `.md` files directly in `guidance/` are pieces, dot
+files aside; a symbolic link is refused, and one tool's text is at most 12,000 characters.
+
 ## Checking
 
 `validate` requires every hub to be a conformant bundle and reports each

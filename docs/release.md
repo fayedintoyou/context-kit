@@ -56,6 +56,13 @@ version.
 notes adds it here. When a release is cut, copy these into its notes and clear this list.
 
 
+- **Guidance.** A workspace's `guidance/` pieces say how you want agents to work.
+  `agents guidance` writes them to files of Context Kit's own for Claude Code, Codex and
+  Antigravity, `repos sync` refreshes them, `agents status` and `agents uninstall` cover
+  them, and `get_guidance` serves them over MCP (over HTTP only the `chat` pieces, also as
+  the session's `instructions`). Nothing is written until you run `agents guidance`.
+  **Upgrade every machine's core before using it:** an older one keeps its last files and
+  its `status` can't show them.
 - **Hardened clones.** `repos clone` and `repos setup --clone` now run one hardened git
   clone: an explicit protocol allowlist (never `ext` or `fd`), hooks off, no submodule
   recursion, no prompts, and nothing left behind on failure. An `insteadOf` rewrite to a

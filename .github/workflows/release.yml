@@ -92,7 +92,7 @@ jobs:
           CONTEXT_KIT_TEST_BINARY: dist/${{ matrix.asset }}
       # The rest of the suite has never run on Windows (docs/testing.md, "Windows").
       - if: matrix.windows
-        run: node --test --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/instance.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs test/e2e/executable.test.mjs
+        run: node --test --test-timeout=300000 test/spec-links.test.mjs test/e2e/agents.test.mjs test/e2e/guidance.test.mjs test/e2e/instance.test.mjs test/e2e/repos.test.mjs test/e2e/workspace.test.mjs test/e2e/executable.test.mjs
         env:
           CONTEXT_KIT_TEST_BINARY: dist/${{ matrix.asset }}
 

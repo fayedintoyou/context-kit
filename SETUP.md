@@ -217,7 +217,20 @@ In PowerShell:
 Every `status` item should be `installed`. If one isn't, run `context-kit agents install`
 the same way and read its result as in step 4.
 
-## 7. Restart the agents
+## 7. Turn on guidance, if the workspace has it
+
+Only when the workspace has a `guidance/` directory (how the person wants agents to
+work), and after joining it:
+
+```sh
+~/.local/bin/context-kit agents guidance --agent claude,codex
+```
+
+In PowerShell, `& "$HOME\.local\bin\context-kit.cmd" agents guidance --agent 'claude,codex'`.
+Name `antigravity` too if they use it. A `conflict` means they already have their own
+instructions file there: leave it, and tell them its `reason`.
+
+## 8. Restart the agents
 
 Agents load skills and MCP servers when a session starts. Ask the person to quit
 and reopen each agent named in `--agent`. When an app started the agent (a desktop
@@ -226,7 +239,7 @@ so new sessions see the updated `PATH`. In a new session, the `my-repos` skill i
 listed when the workspace registers repositories, and the workspace's MCP server
 (named after its directory) is connected.
 
-## 8. Optional: clone the missing repositories
+## 9. Optional: clone the missing repositories
 
 Clone only what the person asks for:
 

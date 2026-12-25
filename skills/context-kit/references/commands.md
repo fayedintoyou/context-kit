@@ -15,9 +15,11 @@ repos` works anywhere (see `repositories`).
 | `setup <dir>` | | Creates, installs and installs into agents; from the executable, without npm (the release goes into the store) |
 | `setup --from <source> [<dir>]` | | Joins an existing workspace: clones it, installs its pinned core, `agents install`, then `repos setup` (`--clone`); again repairs it |
 | `agents install` / `agents status` / `agents uninstall` | | Manages agent installs and the `context-kit` launcher |
+| `agents guidance [--agent …] [--off] [--force]` | | Writes each tool's file from the workspace's `guidance/` pieces, or removes it (see `addons-and-install`) |
+| `guidance [--tool <tool>] [--system macos\|linux\|windows]` | `get_guidance` | What a tool gets; `get_guidance` takes an optional `tool` over stdio and no argument over HTTP |
 | `addons` | `list_addons` | Available and enabled addons |
 | `list` | `list_hubs` | Hubs |
-| `validate` | `validate_hubs` | Checks every hub strictly |
+| `validate` | `validate_hubs` | Checks every hub strictly, and every tool's guidance (not over HTTP) |
 | `context <hub>` | `get_context` | A hub's curated documents, then its newest inbox notes as unreviewed (`--no-inbox` leaves them out; `--inbox` also reads a mounted hub's) |
 | `browse <hub> [dir]` | `browse_hub` | One directory (`--offset`, `--no-inbox`, `--inbox`) |
 | `read <hub> <concept-id>` or `read <hub>:/<concept-id>` | `read_concept` | One concept, by ID or by a result's `ref` (`--frontmatter`, `--no-inbox`, `--inbox`) |
@@ -60,6 +62,27 @@ repos` works anywhere (see `repositories`).
 | `maps render <map> --write` | — | Writes the generated diagram into the map file (CLI only; `write_map_diagram`) |
 | `maps pin <map>` | — | Records each citation's fingerprint under the map's `pins`, changing nothing else (CLI only; `pin_map`) |
 | `pr land <n> --sha <sha>` | — | Lands a pull request through its gates, merging pinned to the tested SHA (CLI only, never over MCP; `land_pull_request`) |
+
+## Guidance
+
+A workspace keeps how you want agents to work in `guidance/<name>.md`, composed in
+file-name order (the format is in `docs/format.md`). `guidance` prints what one tool
+gets on one system (`--tool` of `claude`, `codex`, `gemini`, `antigravity`, `copilot`,
+`cursor` or `chat`; without it, the pieces naming no tools; `--system` defaults to this
+machine's), with the pieces it came from.
+
+`get_guidance` is read-only and read at each call. Over stdio it takes `tool`, or goes
+by the connected client's declared name: `claude-code`, `codex-mcp-client`,
+`gemini-cli-mcp-client`, `antigravity-client`, `cursor…`, `copilot…`; another gets the
+pieces that name no tools. Over HTTP it always returns the `chat` text, whatever the
+client is called, and each session's MCP `instructions` hold its first 2,000 characters.
+If the `chat` text can't be composed, HTTP answers `GUIDANCE_UNAVAILABLE` with nothing
+more, and a session starts without instructions.
+
+A piece that can't be used refuses `guidance`, `validate` and `agents guidance` with
+`INVALID_GUIDANCE`: an unknown field, tool or system, a symbolic link, or a `chat` piece
+holding this workspace's path or your home directory. More than 12,000 characters for
+one tool is `GUIDANCE_TOO_LARGE`.
 
 ## Landing a pull request
 
