@@ -41,7 +41,8 @@ normalized form (`normalizeUpstream`). No raw remote URL, git config or error te
 
 ## Projects not in the workspace
 
-Looks at the home directory's folders, and one level further for repositories only. Skips hidden folders, `node_modules`,
+Looks at all the home directory's folders first, then one level further for repositories only, one from each folder
+in turn so a crowded one can't use up the limit. Skips hidden folders, `node_modules`,
 links, the workspace, registered checkouts, linked worktrees and separate git directories (`.git` isn't a directory),
 the usual folders of a home directory on each system, and the ignore list. It visits at most 2,000 folders, reads only a
 regular `.git/config` of at most 64 KB, and passes over what it can't read.
@@ -74,14 +75,27 @@ User scope only. `--scope project` reports `skipped` and touches no session hook
 Records live in `.state/session-hooks.json`, written under the agents lock as `.state/guidance.json` is. An older core
 never reads it: its status doesn't show the hook, its uninstall leaves it, and a later install here takes it up again.
 
-The tripwire keeps its own ownership, dead-script and migration rules. Shared with it are only: reading a settings file
-and checking both event lists before either is written, writing it, and removing a container. Containers are removed
-when the last of our entries leaves and one of our installs created them, whichever entry that was, in either order.
+**Ownership.** With a record, only the declaration it holds may be replaced or removed: the one written, or the one
+being written when a run stopped (recorded before the file, as `pending`). Without a record, an entry of exactly the
+shape install writes (one handler, our matcher, the words `session --hook`) that names this workspace: by `--root` for
+Claude Code, for Codex by a launcher this workspace owns. Any other group running this brief is `edited` and kept
+without `--force`; a group that also holds someone else's handler is never removed. A Codex entry whose launcher another
+workspace owns now is left alone.
 
-A session hook is ours when the whole entry has the shape install writes (one handler, our matcher, the words
-`session --hook`) and names this workspace: by `--root` for Claude Code, for Codex by a launcher this workspace owns.
-A group that also holds someone else's handler isn't ours and is never removed. States, refusals, `--force`, a workspace
-that moved and one taken over with `--adopt` behave as for the tripwire.
+**Positions.** Codex keys a hook's trust and enabled state to file, event, group and handler position. So install only
+appends or takes a place it left, and a group taken out of `hooks.json` with others after it leaves `{"hooks":[]}` in
+its place (on uninstall, dedup and forced replacement); at the end of the list it is just removed. The place is
+recorded, so a later install takes it again.
+
+**Writing** is shared with the tripwire, and changes it on purpose. Only the spans of what is added, replaced or
+removed change, so the rest of the file keeps its bytes (large numbers, keys listed twice outside `hooks`, layout). A
+key listed twice under `hooks`, a list or a group of the wrong type is refused untouched. The write is the checked one
+MCP config files get: through a symbolic link to its target, only while the file is still what was read, computed again
+if not, up to four times, then refused (`SETTINGS_CONFLICT`). It keeps the previous version beside the file for an hour,
+except inside a project.
+
+The tripwire keeps its own ownership, dead-script and migration rules. Containers are removed when the last of our
+entries leaves and one of our installs created them, whichever entry that was, in either order.
 
 Also: `agents.json` handling gets a branch for a kind this core doesn't know (`unknown`, kept, never `mcp remove`).
 

@@ -61,6 +61,11 @@ notes adds it here. When a release is cut, copy these into its notes and clear t
   runs the hook only once you trust it (`/hooks`, or `agents install --trust-codex-hook`).
   The brief looks at folder names in your home directory; `session-ignore.txt` in the
   workspace leaves folders out. An older core neither shows nor removes the hook.
+- **Settings files are edited in place.** `agents install` and `uninstall` now change only
+  their own entries in `settings.json` and `hooks.json`, write through a symbolic link instead
+  of replacing it, never overwrite another program's change, and keep the previous version
+  beside a user-scope file for an hour. A file listing a key twice under `hooks`, or with a
+  malformed hook group, is now refused.
 
 - **Guidance.** A workspace's `guidance/` pieces say how you want agents to work.
   `agents guidance` writes them to files of Context Kit's own for Claude Code, Codex and

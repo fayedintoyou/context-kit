@@ -257,6 +257,14 @@ npm run agents -- uninstall [--agent claude,codex]
   An existing hook that Context Kit didn't write is kept and reported as a
   conflict; add `npm run -s hub -- repos sync` to it yourself, or `--force`.
   Uninstall removes the hooks once no agent items remain.
+- **Settings files** (`settings.json`, `settings.local.json`, `hooks.json`), for the tripwire
+  and the session hook alike, are edited in place: only what an install adds, replaces or
+  removes changes, and every other byte is kept. A file that isn't plain JSON, that lists a key
+  twice under `hooks`, or whose `PreToolUse` or `SessionStart` list or group has the wrong type
+  is `refused` untouched. Writes are checked like those of MCP config files (above): a symbolic
+  link is written through and kept, another program's change is never overwritten (after four
+  tries, `SETTINGS_CONFLICT` and nothing written), and a previous version is kept beside a
+  user-scope file for an hour.
 - Claude Code gets the merge tripwire: a `PreToolUse` hook on Bash running the
   core's `bin/merge-guard.mjs`, which denies raw `gh pr merge` and `gh api` PUTs to
   a pull request's merge endpoint and points to `pr land` (see `commands`). User
@@ -329,10 +337,15 @@ as data; a remote appears only as `host/owner/name`.
   (`$CLAUDE_CONFIG_DIR/settings.json`) and in `$CODEX_HOME/hooks.json` (default
   `~/.codex`). Claude Code's runs Node and the core, or the executable, by argument list;
   Codex's runs the `context-kit` launcher, so it is `skipped` when the launcher couldn't be
-  written. Every other hook and setting is kept. An entry you edited is kept and reported
-  `edited` until `--force`; a group that also holds a handler of yours is never removed. A
-  file that isn't plain JSON with lists for `PreToolUse` and `SessionStart` is `refused`
-  untouched. A linked `hooks.json` is written through the link.
+  written. Only the entry Context Kit recorded writing is replaced or removed: one you edited
+  is kept and reported `edited` until `--force`, and a group that also holds a handler of
+  yours is never removed.
+- **Empty groups in `hooks.json`.** Codex trusts a hook by its position in the file, so when
+  hooks follow Context Kit's, removing it leaves `{"hooks": []}` in its place; a later install
+  takes the place again, and nothing is left when it was the last one.
+- **Taking over with `--force`** from another workspace leaves that workspace's entry in Claude
+  Code's settings, so sessions there load both briefs until `agents uninstall` is run in the
+  other workspace.
 - User scope only: `--scope project` reports it `skipped`. Gemini CLI, Copilot CLI and
   Cursor are `unsupported`; for Antigravity or another tool with no hook, a guidance piece
   can tell the agent to run `context-kit session`.

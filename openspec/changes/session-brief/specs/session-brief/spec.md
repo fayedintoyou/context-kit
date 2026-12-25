@@ -40,22 +40,22 @@ The brief SHALL list folders of the home directory that look like the person's p
 - **THEN** `validate` refuses with `INVALID_CONFIG`, and the brief leaves the search out and says why
 
 ### Requirement: The session hook
-At user scope `agents install` SHALL add one entry running `session --hook` at session start to Claude Code's settings and Codex's `hooks.json`. It SHALL keep every other setting and hook, refuse malformed files untouched, keep an edited entry unless forced, replace its own entry when the command changed, report it in `agents status`, and remove only its own on uninstall. Other tools SHALL be `unsupported`.
+At user scope `agents install` SHALL add one entry running `session --hook` at session start to Claude Code's settings and Codex's `hooks.json`. It SHALL keep all else there byte for byte and other hooks in their places, refuse a file it can't edit faithfully, keep an entry other than the one it wrote unless forced, report it in `agents status`, and remove only its own. Other tools SHALL be `unsupported`.
 
 #### Scenario: Installed on a new machine
 - **WHEN** a workspace is joined with `setup --from` where Claude Code and Codex are present, and each entry is run as that tool runs it, from a path with a space
 - **THEN** each prints that workspace's brief
 
 #### Scenario: Beside other hooks
-- **WHEN** both files hold a person's own session-start hooks, one in a group with several handlers, and agents are installed twice and uninstalled
-- **THEN** the second install reports the hook unchanged, and afterwards both files are as before
+- **WHEN** both files hold a person's own hooks, one written by hand and reached through a symbolic link, agents are installed twice and uninstalled, a hook is added after Context Kit's in `hooks.json`, or another program writes a file meanwhile
+- **THEN** the second install reports the hook unchanged, every other byte and the link are kept, each group keeps its position (an empty one holding a removed entry's place while others follow), and the other program's change is kept or nothing is written
 
 #### Scenario: Files the install created
 - **WHEN** Claude Code had no settings file, or one with an empty `hooks`, and the tripwire and the session hook are installed and removed in either order
 - **THEN** the created file is gone, and the empty `hooks` is still there
 
 #### Scenario: Malformed or edited hook files
-- **WHEN** `hooks.json` isn't valid JSON, either event's list isn't a list, or the entry was edited after install
+- **WHEN** `hooks.json` isn't valid JSON, an event's list or a group in it is of the wrong type, a key under `hooks` is listed twice, or the entry was edited after install
 - **THEN** a malformed file is refused and untouched, and the edited entry is kept and reported `edited`
 
 #### Scenario: The core moves
