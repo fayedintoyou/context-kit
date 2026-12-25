@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { appendFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -95,7 +95,9 @@ test('validate and guidance refuse a piece that cannot be used, naming it or the
   }
   await piece('long', ['tools: [codex]'], 'x'.repeat(12001));
   await refused('GUIDANCE_TOO_LARGE', /for codex on \w+ is 12001 characters/);
-  for (const path of [`${workspace}/hubs`, workspace.replaceAll('/', '\\'), `${home}.`]) {
+  const spelled = [`${workspace}/hubs`, workspace.replaceAll('/', '\\'), `${home}.`, `[here](${fileUrl(workspace).replaceAll('-', '%2D')})`];
+  if (workspace.startsWith('/private/var/')) spelled.push(workspace.slice('/private'.length));
+  for (const path of spelled) {
     await piece('phone', ['tools: [chat]'], `Read ${path}`);
     await refused('INVALID_GUIDANCE', /phone\.md: a chat piece/, ['guidance', '--tool', 'chat']);
   }
@@ -235,6 +237,18 @@ fs.${call} = async (path, ...rest) => {
   const removed = await preloaded(machine, during('readFile', `rest.length === 0 && String(path).endsWith('AGENTS.md')`), ['agents', 'guidance', '--agent', 'codex', '--off']);
   assert.deepEqual(outcome(removed.results[0]), ['kept', 'GUIDANCE_EDITED']);
   assert.equal(await read(files.codex), 'Write more.\nlate\n');
+  // And one that lands after the last check, as the file is being moved.
+  const last = `const real = fs.rename;
+fs.rename = async (from, to) => { if ([from, to].some(path => String(path).endsWith(${JSON.stringify(sep)} + 'AGENTS.md'))) { fs.rename = real; await fs.appendFile(${JSON.stringify(files.codex)}, 'last\\n'); } return real(from, to); };`;
+  await guide('--agent', 'codex', '--force');
+  await piece('10-all', [], 'Write less.');
+  for (const [args, action, body] of [[[], 'edited', 'Write more.'], [['--off'], 'kept', 'Write less.']]) {
+    const late = await preloaded(machine, last, ['agents', 'guidance', '--agent', 'codex', ...args]);
+    assert.deepEqual(outcome(late.results[0]), [action, 'GUIDANCE_EDITED']);
+    assert.equal(await read(files.codex), `${body}\nlast\n`);
+    await guide('--agent', 'codex', '--force');
+  }
+  assert.deepEqual((await readdir(dirname(files.codex))).filter(name => !name.includes('-kept-')), ['AGENTS.md']);
 });
 
 // spec: tool-guidance / Interrupted write
@@ -254,6 +268,13 @@ fs.${call} = async (from, to) => { await real(from, to); if (String(to).endsWith
     assert.deepEqual(await readdir(dirname(files.codex)), ['AGENTS.md']);
     assert.equal((await status()).codex, 'installed');
   }
+  // Killed just after a removal: off stays off.
+  const gone = `const real = fs.rm;
+fs.rm = async (path, ...rest) => { await real(path, ...rest); if (String(path).includes('-removing-')) process.platform === 'win32' ? process.reallyExit(137) : process.kill(process.pid, 'SIGKILL'); };`;
+  assert.equal((await preloaded(machine, gone, ['agents', 'guidance', '--agent', 'codex', '--off'])).killed, 'SIGKILL');
+  assert.equal((await machine.run('repos', 'sync')).code, 0);
+  assert.equal(await exists(files.codex), false);
+  await guide('--agent', 'codex');
   // Killed before the swap: the same text someone else puts there meanwhile is still theirs.
   await guide('--agent', 'codex', '--off');
   const before = `fs.link = async () => process.platform === 'win32' ? process.reallyExit(137) : process.kill(process.pid, 'SIGKILL');`;
@@ -307,7 +328,7 @@ test('a pull refreshes the files, and a broken piece leaves them while skills st
     await git(other, 'add', '-A');
     await git(other, 'commit', '-qm', 'change');
     await git(other, 'push', '-q');
-    await git(workspace, 'pull', '-q', '--no-rebase');
+    return (await git(workspace, 'pull', '-q', '--no-rebase')).stderr;
   };
   const synced = async () => {
     const result = await run('repos', 'sync');
@@ -322,7 +343,7 @@ test('a pull refreshes the files, and a broken piece leaves them while skills st
   await pulled(() => piece('10-all', [], 'Write briefly.', other));
   assert.equal(await read(files.codex), 'Write briefly.\n');
   assert.equal(await read(files.claude), 'Write briefly.\n');
-  await pulled(() => piece('20-codex', ['tools: [vim]'], 'x', other));
+  assert.match(await pulled(() => piece('20-codex', ['tools: [vim]'], 'x', other)), /guidance was not refreshed.*20-codex\.md/);
   const broken = await synced();
   assert.ok(broken.some(item => item.kind === 'skill' && item.action === 'unchanged'), JSON.stringify(broken));
   assert.deepEqual(broken.filter(item => item.kind === 'guidance').map(outcome), [['failed', 'INVALID_GUIDANCE'], ['failed', 'INVALID_GUIDANCE']]);
@@ -431,7 +452,8 @@ test('over HTTP a broken piece names nothing, and the session still starts', asy
     // validate_hubs names the root, labeled as the serving machine's, as every result does.
     delete answers[1].servingMachineRoot;
     // The argument's own name is the client's: everything else holds nothing from this machine.
-    const said = JSON.stringify(answers.filter((_, index) => index !== 2));
+    const odd = await ask(client, 'get_guidance', { unrelated: true });
+    const said = JSON.stringify([...answers.filter((_, index) => index !== 2), odd]);
     for (const hidden of [base, 'secret-', 'local-only-text']) assert.ok(!said.includes(hidden), hidden);
     await rm(join(workspace, 'guidance'), { recursive: true });
   }

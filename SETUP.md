@@ -109,7 +109,7 @@ cd "$(mktemp -d)" && case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) a=context-kit-linux-x64 ;;
   MINGW*-x86_64|MSYS*-x86_64) a=context-kit-windows-x64.exe ;;
   *) echo "No Context Kit executable for $(uname -s) $(uname -m)" >&2; false ;;
-esac && u=https://github.com/fayedintoyou/context-kit/releases/download/v0.2.1 &&
+esac && u=https://github.com/fayedintoyou/context-kit/releases/download/v0.3.0 &&
 curl -fsSLO "$u/$a" && curl -fsSLO "$u/SHA256SUMS" &&
 want=$(grep " $a\$" SHA256SUMS | cut -d' ' -f1) &&
 { [ -n "$want" ] || { echo "SHA256SUMS lists no $a" >&2; false; }; } &&
@@ -123,7 +123,7 @@ In PowerShell:
 ```powershell
 $ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
 $d = Join-Path $env:TEMP "context-kit-$(Get-Random)"; New-Item -ItemType Directory $d | Out-Null; Set-Location $d
-$a = 'context-kit-windows-x64.exe'; $u = 'https://github.com/fayedintoyou/context-kit/releases/download/v0.2.1'
+$a = 'context-kit-windows-x64.exe'; $u = 'https://github.com/fayedintoyou/context-kit/releases/download/v0.3.0'
 Invoke-WebRequest -UseBasicParsing "$u/$a" -OutFile $a; Invoke-WebRequest -UseBasicParsing "$u/SHA256SUMS" -OutFile SHA256SUMS
 $want = ((Get-Content SHA256SUMS | Where-Object { $_ -match " $([regex]::Escape($a))$" }) -split '\s+')[0]
 $have = (Get-FileHash $a -Algorithm SHA256).Hash.ToLower()
@@ -220,7 +220,8 @@ the same way and read its result as in step 4.
 ## 7. Turn on guidance, if the workspace has it
 
 Only when the workspace has a `guidance/` directory (how the person wants agents to
-work), and after joining it:
+work), and after joining it. It needs a workspace pinned to v0.3.0 or later; with an older
+core the command is unknown, so skip this step and say so:
 
 ```sh
 ~/.local/bin/context-kit agents guidance --agent claude,codex
@@ -258,7 +259,7 @@ A machine that already has Node.js 22 or newer can run the same setup with `npx`
 workspace pinned to a core commit needs it:
 
 ```sh
-npx -y github:fayedintoyou/context-kit#v0.2.1 setup --from <workspace-git-url> --agent claude,codex
+npx -y github:fayedintoyou/context-kit#v0.3.0 setup --from <workspace-git-url> --agent claude,codex
 ```
 
 In Windows PowerShell 5.1 run `npx.cmd`, never `npx`: the default execution policy

@@ -158,7 +158,12 @@ try {
         } else if (args.length === 0) result = await execute(selection, 'list_repos');
         else if (args[0] === 'locate' && args.length === 3) result = await execute(selection, 'locate_repo', { repository: args[1], path: args[2] });
         else if (args[0] === 'clone' && [2, 3].includes(args.length)) result = await execute(selection, 'clone_repo', { repository: args[1], ...(args[2] ? { path: args[2] } : {}) });
-        else if (args[0] === 'sync' && args.length === 1) result = await execute(selection, 'sync_repos');
+        else if (args[0] === 'sync' && args.length === 1) {
+          result = await execute(selection, 'sync_repos');
+          // The one line the pull hook lets through: sync still succeeds, but a person should know.
+          const stale = result.results.filter(item => item.kind === 'guidance' && item.action === 'failed');
+          if (stale.length) process.stderr.write(`context-kit: guidance was not refreshed, so agents still have the earlier text: ${stale[0].reason.replace(/\s+/g, ' ')}\n`);
+        }
         else if (repoOpen && [2, 3].includes(args.length)) result = await execute(selection, 'open_repo', { repository: args[1], ...(args[2] === undefined ? {} : { path: args[2] }), ...role, ...(options['--no-clone'] ? { clone: false } : {}) });
         else if (repoPack && args.length === 3) result = await execute(selection, 'context_pack', { repository: args[1], pack: args[2], ...role,
           ...(options['--budget'] === undefined ? {} : { budget: Number(options['--budget']) }), seed: Boolean(options['--seed']) });
