@@ -515,7 +515,7 @@ test('a malformed hook file is refused untouched, and an edited entry is kept un
   // Without a record, someone's own program given the same words is theirs.
   await m.agents('install');
   await m.agents('uninstall');
-  const own = { hooks: { SessionStart: [{ matcher: 'startup|clear|compact', hooks: [{ type: 'command', command: '/opt/tools/brief.mjs', args: ['--root', m.workspace, 'session', '--hook'], timeout: 15 }] }] } };
+  const own = { hooks: { SessionStart: [{ matcher: 'startup|clear|compact', hooks: [{ type: 'command', command: '/opt/tools/context-kit-backup', args: ['--root', m.workspace, 'session', '--hook'], timeout: 15 }] }] } };
   await put(m.settings, own);
   assert.equal(byAgent(await m.agents('install', '--agent', 'claude')).claude, 'edited');
   assert.deepEqual((await json(m.settings)).hooks.SessionStart, own.hooks.SessionStart);

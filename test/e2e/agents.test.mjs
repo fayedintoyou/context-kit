@@ -2164,7 +2164,8 @@ test('a commented Copilot config and an invalid Cursor config are refused untouc
   await writeFile(cursorConfig(env), twice);
   const duplicate = (await agents('install', '--agent', 'cursor')).json.results.find(item => item.kind === 'mcp');
   assert.deepEqual([duplicate.action, duplicate.code], ['refused', 'CONFIG_MALFORMED']);
-  assert.match(duplicate.reason, /"font" more than once/);
+  assert.match(duplicate.reason, /a key more than once in one object \(at line \d+\)/);
+  assert.doesNotMatch(duplicate.reason, /font/);
   assert.equal(await readFile(cursorConfig(env), 'utf8'), twice);
 });
 
