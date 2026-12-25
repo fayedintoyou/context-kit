@@ -76,9 +76,9 @@ Records live in `.state/session-hooks.json`, written under the agents lock as `.
 never reads it: its status doesn't show the hook, its uninstall leaves it, and a later install here takes it up again.
 
 **Ownership.** With a record, only the declaration it holds may be replaced or removed: the one written, or the one
-being written when a run stopped (recorded before the file, as `pending`). Without a record, an entry of exactly the
-shape install writes (one handler, our matcher, the words `session --hook`) that names this workspace: by `--root` for
-Claude Code, for Codex by a launcher this workspace owns. Any other group running this brief is `edited` and kept
+being written when a run stopped (recorded before the file, as `pending`). Without a record, only an entry
+equal to the one this install would write. Reviews kept finding a program of someone's own that a looser match would
+claim. Any other group running this brief is `edited` and kept
 without `--force`; a group that also holds someone else's handler is never removed. A Codex entry whose launcher another
 workspace owns now is left alone.
 
